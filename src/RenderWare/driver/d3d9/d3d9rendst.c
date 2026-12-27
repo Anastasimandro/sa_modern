@@ -56,8 +56,10 @@ extern RwReal _rwFogEndOverride;
     if (PerfMonitorEnabled) {                                                  \
       PerfMonitorCountState(PERF_STATE_SAMPLER);                               \
     }                                                                          \
+    PERF_D3D_BEGIN(PERF_D3D_SAMPLER_STATE);                                    \
     IDirect3DDevice9_SetSamplerState(_RwD3DDevice, (stage), (type),            \
                                      (newValue));                              \
+    PERF_D3D_END(PERF_D3D_SAMPLER_STATE);                                      \
   }
 
 typedef struct _rwD3D9StateCacheEntry _rwD3D9StateCacheEntry;
@@ -218,7 +220,9 @@ void _rwD3D9RenderStateFlushCache(void) {
           PerfMonitorCountState(PERF_STATE_RENDER);
           PerfMonitorCountRenderStateId((RwUInt32)state);
         }
+        PERF_D3D_BEGIN(PERF_D3D_RENDER_STATE);
         IDirect3DDevice9_SetRenderState(_RwD3DDevice, state, newValue);
+        PERF_D3D_END(PERF_D3D_RENDER_STATE);
       }
 
       n++;
@@ -243,8 +247,10 @@ void _rwD3D9RenderStateFlushCache(void) {
         if (PerfMonitorEnabled) {
           PerfMonitorCountState(PERF_STATE_TEXTURE_STAGE);
         }
+        PERF_D3D_BEGIN(PERF_D3D_TEX_STAGE_STATE);
         IDirect3DDevice9_SetTextureStageState(_RwD3DDevice, stage, type,
                                               newValue);
+        PERF_D3D_END(PERF_D3D_TEX_STAGE_STATE);
       }
 
       n++;
@@ -293,7 +299,9 @@ void RwD3D9SetSamplerState(RwUInt32 stage, RwUInt32 type, RwUInt32 value) {
     if (PerfMonitorEnabled) {
       PerfMonitorCountState(PERF_STATE_SAMPLER);
     }
+    PERF_D3D_BEGIN(PERF_D3D_SAMPLER_STATE);
     IDirect3DDevice9_SetSamplerState(_RwD3DDevice, stage, type, value);
+    PERF_D3D_END(PERF_D3D_SAMPLER_STATE);
   }
 }
 
@@ -315,8 +323,13 @@ RwBool RwD3D9SetMaterial(const void *material) {
       if (PerfMonitorEnabled) {
         PerfMonitorCountMaterialSet();
       }
-      return SUCCEEDED(IDirect3DDevice9_SetMaterial(
-          _RwD3DDevice, (const D3DMATERIAL9 *)material));
+      PERF_D3D_BEGIN(PERF_D3D_MATERIAL);
+      {
+        const HRESULT hr = IDirect3DDevice9_SetMaterial(
+            _RwD3DDevice, (const D3DMATERIAL9 *)material);
+        PERF_D3D_END(PERF_D3D_MATERIAL);
+        return SUCCEEDED(hr);
+      }
     }
 
     current++;
@@ -443,7 +456,12 @@ RwBool RwD3D9SetSurfaceProperties(const RwSurfaceProperties *surfaceProps,
   if (PerfMonitorEnabled) {
     PerfMonitorCountMaterialSet();
   }
-  return SUCCEEDED(IDirect3DDevice9_SetMaterial(_RwD3DDevice, &material));
+  PERF_D3D_BEGIN(PERF_D3D_MATERIAL);
+  {
+    const HRESULT hr = IDirect3DDevice9_SetMaterial(_RwD3DDevice, &material);
+    PERF_D3D_END(PERF_D3D_MATERIAL);
+    return SUCCEEDED(hr);
+  }
 }
 
 /* The caches' clearing, which _rwD3D9RenderStateOpen and
@@ -558,7 +576,9 @@ void _rwD3D9RenderStateOpen(void) {
     if (PerfMonitorEnabled) {
       PerfMonitorCountState(PERF_STATE_TEXTURE);
     }
+    PERF_D3D_BEGIN(PERF_D3D_TEXTURE);
     IDirect3DDevice9_SetTexture(_RwD3DDevice, stage, NULL);
+    PERF_D3D_END(PERF_D3D_TEXTURE);
     _RwD3D9StateCache.stage[stage].curTexRaster = NULL;
 
     if (_RwD3D9DeviceCaps.TextureFilterCaps & D3DPTFILTERCAPS_MINFLINEAR) {
@@ -708,7 +728,9 @@ void _rwD3D9RenderStateReset(void) {
     if (PerfMonitorEnabled) {
       PerfMonitorCountState(PERF_STATE_TEXTURE);
     }
+    PERF_D3D_BEGIN(PERF_D3D_TEXTURE);
     IDirect3DDevice9_SetTexture(_RwD3DDevice, stage, NULL);
+    PERF_D3D_END(PERF_D3D_TEXTURE);
     _RwD3D9StateCache.stage[stage].curTexRaster = NULL;
 
     RwD3D9SetSamplerState(
@@ -1033,8 +1055,10 @@ RwBool _rwD3D9RWSetRasterStage(RwRaster *raster, RwUInt32 stage) {
       if (PerfMonitorEnabled) {
         PerfMonitorCountState(PERF_STATE_TEXTURE);
       }
+      PERF_D3D_BEGIN(PERF_D3D_TEXTURE);
       IDirect3DDevice9_SetTexture(_RwD3DDevice, stage,
                                   (LPDIRECT3DBASETEXTURE9)rasExt->texture);
+      PERF_D3D_END(PERF_D3D_TEXTURE);
 
       if (rasExt->palette) {
         IDirect3DDevice9_SetCurrentTexturePalette(_RwD3DDevice,
@@ -1044,7 +1068,9 @@ RwBool _rwD3D9RWSetRasterStage(RwRaster *raster, RwUInt32 stage) {
       if (PerfMonitorEnabled) {
         PerfMonitorCountState(PERF_STATE_TEXTURE);
       }
+      PERF_D3D_BEGIN(PERF_D3D_TEXTURE);
       IDirect3DDevice9_SetTexture(_RwD3DDevice, stage, NULL);
+      PERF_D3D_END(PERF_D3D_TEXTURE);
     }
   }
 
@@ -1064,7 +1090,9 @@ void _rwD3D9RenderStateForgetTexture(RwUInt32 stage) {
   if (PerfMonitorEnabled) {
     PerfMonitorCountState(PERF_STATE_TEXTURE);
   }
+  PERF_D3D_BEGIN(PERF_D3D_TEXTURE);
   IDirect3DDevice9_SetTexture(_RwD3DDevice, stage, NULL);
+  PERF_D3D_END(PERF_D3D_TEXTURE);
 }
 
 RwBool RwD3D9SetTexture(RwTexture *texture, RwUInt32 stage) {
@@ -1139,7 +1167,9 @@ RwBool RwD3D9SetTexture(RwTexture *texture, RwUInt32 stage) {
       if (PerfMonitorEnabled) {
         PerfMonitorCountState(PERF_STATE_TEXTURE);
       }
+      PERF_D3D_BEGIN(PERF_D3D_TEXTURE);
       IDirect3DDevice9_SetTexture(_RwD3DDevice, stage, NULL);
+      PERF_D3D_END(PERF_D3D_TEXTURE);
     }
   }
 

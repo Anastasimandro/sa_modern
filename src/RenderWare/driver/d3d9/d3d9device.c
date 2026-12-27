@@ -3644,11 +3644,13 @@ void _rwD3D9SetFVF(RwUInt32 fvf) {
     if (PerfMonitorEnabled) {
       PerfMonitorCountState(PERF_STATE_FVF);
     }
+    PERF_D3D_BEGIN(PERF_D3D_DECLARATION);
     if (FAILED(IDirect3DDevice9_SetFVF(_RwD3DDevice, fvf))) {
       _rwD3D9LastFVFUsed = 0xffffffff;
     } else {
       _rwD3D9LastFVFUsed = fvf;
     }
+    PERF_D3D_END(PERF_D3D_DECLARATION);
 
     _rwD3D9LastVertexDeclarationUsed = (void *)(uintptr_t)0xffffffff;
   }
@@ -3659,12 +3661,14 @@ void _rwD3D9SetVertexDeclaration(void *vertexDeclaration) {
     if (PerfMonitorEnabled) {
       PerfMonitorCountState(PERF_STATE_DECLARATION);
     }
+    PERF_D3D_BEGIN(PERF_D3D_DECLARATION);
     if (FAILED(IDirect3DDevice9_SetVertexDeclaration(_RwD3DDevice,
                                                      vertexDeclaration))) {
       _rwD3D9LastVertexDeclarationUsed = (void *)(uintptr_t)0xffffffff;
     } else {
       _rwD3D9LastVertexDeclarationUsed = vertexDeclaration;
     }
+    PERF_D3D_END(PERF_D3D_DECLARATION);
 
     _rwD3D9LastFVFUsed = 0xffffffff;
   }
@@ -3675,11 +3679,13 @@ void _rwD3D9SetVertexShader(void *shader) {
     if (PerfMonitorEnabled) {
       PerfMonitorCountState(PERF_STATE_VERTEX_SHADER);
     }
+    PERF_D3D_BEGIN(PERF_D3D_SHADER);
     if (FAILED(IDirect3DDevice9_SetVertexShader(_RwD3DDevice, shader))) {
       _rwD3D9LastVertexShaderUsed = (void *)(uintptr_t)0xffffffff;
     } else {
       _rwD3D9LastVertexShaderUsed = shader;
     }
+    PERF_D3D_END(PERF_D3D_SHADER);
   }
 }
 
@@ -3688,11 +3694,13 @@ void _rwD3D9SetPixelShader(void *shader) {
     if (PerfMonitorEnabled) {
       PerfMonitorCountState(PERF_STATE_PIXEL_SHADER);
     }
+    PERF_D3D_BEGIN(PERF_D3D_SHADER);
     if (FAILED(IDirect3DDevice9_SetPixelShader(_RwD3DDevice, shader))) {
       _rwD3D9LastPixelShaderUsed = (void *)(uintptr_t)0xffffffff;
     } else {
       _rwD3D9LastPixelShaderUsed = shader;
     }
+    PERF_D3D_END(PERF_D3D_SHADER);
   }
 }
 
@@ -3708,8 +3716,10 @@ void RwD3D9SetStreamSource(RwUInt32 streamNumber, void *streamData,
     if (PerfMonitorEnabled) {
       PerfMonitorCountState(PERF_STATE_STREAM);
     }
+    PERF_D3D_BEGIN(PERF_D3D_STREAM);
     IDirect3DDevice9_SetStreamSource(_RwD3DDevice, streamNumber, streamData,
                                      offset, stride);
+    PERF_D3D_END(PERF_D3D_STREAM);
   }
 }
 
@@ -3731,8 +3741,10 @@ void _rwD3D9SetStreams(const RxD3D9VertexStream *streams, RwBool useOffsets) {
           if (PerfMonitorEnabled) {
             PerfMonitorCountState(PERF_STATE_STREAM);
           }
+          PERF_D3D_BEGIN(PERF_D3D_STREAM);
           IDirect3DDevice9_SetStreamSource(_RwD3DDevice, n, vertexBuffer, 0,
                                            streams[n].stride);
+          PERF_D3D_END(PERF_D3D_STREAM);
         }
       } else if (LastVertexStreamUsed[n].vertexBuffer != NULL) {
         LastVertexStreamUsed[n].vertexBuffer = NULL;
@@ -3742,7 +3754,9 @@ void _rwD3D9SetStreams(const RxD3D9VertexStream *streams, RwBool useOffsets) {
         if (PerfMonitorEnabled) {
           PerfMonitorCountState(PERF_STATE_STREAM);
         }
+        PERF_D3D_BEGIN(PERF_D3D_STREAM);
         IDirect3DDevice9_SetStreamSource(_RwD3DDevice, n, NULL, 0, 0);
+        PERF_D3D_END(PERF_D3D_STREAM);
       }
     }
   } else {
@@ -3760,9 +3774,11 @@ void _rwD3D9SetStreams(const RxD3D9VertexStream *streams, RwBool useOffsets) {
           if (PerfMonitorEnabled) {
             PerfMonitorCountState(PERF_STATE_STREAM);
           }
+          PERF_D3D_BEGIN(PERF_D3D_STREAM);
           IDirect3DDevice9_SetStreamSource(_RwD3DDevice, n, vertexBuffer,
                                            streams[n].offset,
                                            streams[n].stride);
+          PERF_D3D_END(PERF_D3D_STREAM);
         }
       } else if (LastVertexStreamUsed[n].vertexBuffer != NULL) {
         LastVertexStreamUsed[n].vertexBuffer = NULL;
@@ -3772,7 +3788,9 @@ void _rwD3D9SetStreams(const RxD3D9VertexStream *streams, RwBool useOffsets) {
         if (PerfMonitorEnabled) {
           PerfMonitorCountState(PERF_STATE_STREAM);
         }
+        PERF_D3D_BEGIN(PERF_D3D_STREAM);
         IDirect3DDevice9_SetStreamSource(_RwD3DDevice, n, NULL, 0, 0);
+        PERF_D3D_END(PERF_D3D_STREAM);
       }
     }
   }
@@ -3785,7 +3803,9 @@ void _rwD3D9SetIndices(void *indexBuffer) {
     if (PerfMonitorEnabled) {
       PerfMonitorCountState(PERF_STATE_INDICES);
     }
+    PERF_D3D_BEGIN(PERF_D3D_INDICES);
     IDirect3DDevice9_SetIndices(_RwD3DDevice, indexBuffer);
+    PERF_D3D_END(PERF_D3D_INDICES);
   }
 }
 
@@ -3801,9 +3821,11 @@ void _rwD3D9DrawIndexedPrimitiveUP(RwUInt32 primitiveType, RwUInt32 minIndex,
   if (PerfMonitorEnabled) {
     PerfMonitorCountDraw(primitiveCount, numVertices, primitiveCount * 3, 1, 1);
   }
+  PERF_D3D_BEGIN(PERF_D3D_DRAW_UP);
   IDirect3DDevice9_DrawIndexedPrimitiveUP(
       _RwD3DDevice, primitiveType, minIndex, numVertices, primitiveCount,
       indexData, D3DFMT_INDEX16, vertexStreamZeroData, vertexStreamZeroStride);
+  PERF_D3D_END(PERF_D3D_DRAW_UP);
 }
 
 void _rwD3D9DrawPrimitiveUP(RwUInt32 primitiveType, RwUInt32 primitiveCount,
@@ -3815,9 +3837,11 @@ void _rwD3D9DrawPrimitiveUP(RwUInt32 primitiveType, RwUInt32 primitiveCount,
   if (PerfMonitorEnabled) {
     PerfMonitorCountDraw(primitiveCount, primitiveCount * 3, 0, 0, 1);
   }
+  PERF_D3D_BEGIN(PERF_D3D_DRAW_UP);
   IDirect3DDevice9_DrawPrimitiveUP(_RwD3DDevice, primitiveType, primitiveCount,
                                    vertexStreamZeroData,
                                    vertexStreamZeroStride);
+  PERF_D3D_END(PERF_D3D_DRAW_UP);
 }
 
 void _rwD3D9DrawIndexedPrimitive(RwUInt32 primitiveType,
@@ -3828,9 +3852,11 @@ void _rwD3D9DrawIndexedPrimitive(RwUInt32 primitiveType,
   if (PerfMonitorEnabled) {
     PerfMonitorCountDraw(primitiveCount, numVertices, primitiveCount * 3, 1, 0);
   }
+  PERF_D3D_BEGIN(PERF_D3D_DRAW_INDEXED);
   IDirect3DDevice9_DrawIndexedPrimitive(_RwD3DDevice, primitiveType,
                                         baseVertexIndex, minIndex, numVertices,
                                         startIndex, primitiveCount);
+  PERF_D3D_END(PERF_D3D_DRAW_INDEXED);
 }
 
 void _rwD3D9DrawPrimitive(RwUInt32 primitiveType, RwUInt32 startVertex,
@@ -3839,8 +3865,10 @@ void _rwD3D9DrawPrimitive(RwUInt32 primitiveType, RwUInt32 startVertex,
   if (PerfMonitorEnabled) {
     PerfMonitorCountDraw(primitiveCount, primitiveCount * 3, 0, 0, 0);
   }
+  PERF_D3D_BEGIN(PERF_D3D_DRAW);
   IDirect3DDevice9_DrawPrimitive(_RwD3DDevice, primitiveType, startVertex,
                                  primitiveCount);
+  PERF_D3D_END(PERF_D3D_DRAW);
 }
 
 /* A placeholder name: its callers inline it, and the SDK's object has no symbol
@@ -3882,7 +3910,9 @@ RwBool RwD3D9SetTransform(RwUInt32 state, const void *matrix) {
     if (PerfMonitorEnabled) {
       PerfMonitorCountState(PERF_STATE_TRANSFORM);
     }
+    PERF_D3D_BEGIN(PERF_D3D_TRANSFORM);
     hr = IDirect3DDevice9_SetTransform(_RwD3DDevice, state, matrix);
+    PERF_D3D_END(PERF_D3D_TRANSFORM);
 
     if (state == D3DTS_WORLD) {
       LastWorldMatrixUsedIdentity = FALSE;
@@ -3904,7 +3934,9 @@ RwBool RwD3D9SetTransform(RwUInt32 state, const void *matrix) {
     if (PerfMonitorEnabled) {
       PerfMonitorCountState(PERF_STATE_TRANSFORM);
     }
+    PERF_D3D_BEGIN(PERF_D3D_TRANSFORM);
     hr = IDirect3DDevice9_SetTransform(_RwD3DDevice, state, &IdentityMatrix);
+    PERF_D3D_END(PERF_D3D_TRANSFORM);
 
     if (state == D3DTS_WORLD) {
       LastWorldMatrixUsedIdentity = TRUE;
@@ -3961,7 +3993,9 @@ RwBool RwD3D9SetTransformWorld(const RwMatrix *matrix) {
     if (PerfMonitorEnabled) {
       PerfMonitorCountState(PERF_STATE_TRANSFORM);
     }
+    PERF_D3D_BEGIN(PERF_D3D_TRANSFORM);
     hr = IDirect3DDevice9_SetTransform(_RwD3DDevice, D3DTS_WORLD, &d3dMatrix);
+    PERF_D3D_END(PERF_D3D_TRANSFORM);
 
     LastWorldMatrixUsedIdentity = FALSE;
 
@@ -3972,8 +4006,10 @@ RwBool RwD3D9SetTransformWorld(const RwMatrix *matrix) {
     if (PerfMonitorEnabled) {
       PerfMonitorCountState(PERF_STATE_TRANSFORM);
     }
+    PERF_D3D_BEGIN(PERF_D3D_TRANSFORM);
     hr = IDirect3DDevice9_SetTransform(_RwD3DDevice, D3DTS_WORLD,
                                        &IdentityMatrix);
+    PERF_D3D_END(PERF_D3D_TRANSFORM);
 
     LastWorldMatrixUsedIdentity = TRUE;
 
@@ -4019,8 +4055,13 @@ RwBool RwD3D9SetLight(RwInt32 index, const void *light) {
   if (!equal) {
     memcpy(&LightsCache[index].light, light, sizeof(D3DLIGHT9));
 
-    return SUCCEEDED(IDirect3DDevice9_SetLight(_RwD3DDevice, index,
-                                               (const D3DLIGHT9 *)light));
+    PERF_D3D_BEGIN(PERF_D3D_LIGHTS);
+    {
+      const HRESULT hr = IDirect3DDevice9_SetLight(_RwD3DDevice, index,
+                                                   (const D3DLIGHT9 *)light);
+      PERF_D3D_END(PERF_D3D_LIGHTS);
+      return SUCCEEDED(hr);
+    }
   }
 
   return TRUE;
@@ -4049,8 +4090,13 @@ RwBool _rwD3D9ForceLight(RwInt32 index, const void *light) {
 
   memcpy(&LightsCache[index].light, light, sizeof(D3DLIGHT9));
 
-  return SUCCEEDED(
-      IDirect3DDevice9_SetLight(_RwD3DDevice, index, (const D3DLIGHT9 *)light));
+  PERF_D3D_BEGIN(PERF_D3D_LIGHTS);
+  {
+    const HRESULT hr = IDirect3DDevice9_SetLight(_RwD3DDevice, index,
+                                                 (const D3DLIGHT9 *)light);
+    PERF_D3D_END(PERF_D3D_LIGHTS);
+    return SUCCEEDED(hr);
+  }
 }
 
 void RwD3D9GetLight(RwInt32 index, void *light) {
@@ -4065,7 +4111,13 @@ RwBool RwD3D9EnableLight(RwInt32 index, RwBool enable) {
   if (index < MaxNumLights && LightsCache[index].enabled != enable) {
     LightsCache[index].enabled = enable;
 
-    return SUCCEEDED(IDirect3DDevice9_LightEnable(_RwD3DDevice, index, enable));
+    PERF_D3D_BEGIN(PERF_D3D_LIGHTS);
+    {
+      const HRESULT hr =
+          IDirect3DDevice9_LightEnable(_RwD3DDevice, index, enable);
+      PERF_D3D_END(PERF_D3D_LIGHTS);
+      return SUCCEEDED(hr);
+    }
   }
 
   return TRUE;
@@ -4251,9 +4303,11 @@ void _rwD3D9SetVertexShaderConstant(RwUInt32 registerAddress,
   if (PerfMonitorEnabled) {
     PerfMonitorCountState(PERF_STATE_VS_CONST);
   }
+  PERF_D3D_BEGIN(PERF_D3D_CONSTANTS);
   IDirect3DDevice9_SetVertexShaderConstantF(_RwD3DDevice, registerAddress,
                                             (const float *)constantData,
                                             constantCount);
+  PERF_D3D_END(PERF_D3D_CONSTANTS);
 }
 
 RwBool RwD3D9CreatePixelShader(const RwUInt32 *function, void **shader) {
@@ -4271,9 +4325,11 @@ void _rwD3D9SetPixelShaderConstant(RwUInt32 registerAddress,
   if (PerfMonitorEnabled) {
     PerfMonitorCountState(PERF_STATE_PS_CONST);
   }
+  PERF_D3D_BEGIN(PERF_D3D_CONSTANTS);
   IDirect3DDevice9_SetPixelShaderConstantF(_RwD3DDevice, registerAddress,
                                            (const float *)constantData,
                                            constantCount);
+  PERF_D3D_END(PERF_D3D_CONSTANTS);
 }
 
 const void *RwD3D9GetCaps(void) { return &_RwD3D9DeviceCaps; }

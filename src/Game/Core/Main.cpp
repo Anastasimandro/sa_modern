@@ -643,7 +643,9 @@ void RenderScene() {
 
   CCoronas::RenderReflections();
 
+  PerfMonitorBeginScenePart(PERF_SCENE_PART_ENTITIES);
   CRenderer::RenderEverythingBarRoads();
+  PerfMonitorEndScenePart(PERF_SCENE_PART_ENTITIES);
 
   g_breakMan.Render(false);
 
@@ -655,7 +657,9 @@ void RenderScene() {
     RwRenderStateSet(rwRENDERSTATECULLMODE, (void *)rwCULLMODECULLBACK);
   }
 
+  PerfMonitorBeginScenePart(PERF_SCENE_PART_FADING);
   CRenderer::RenderFadingInEntities();
+  PerfMonitorEndScenePart(PERF_SCENE_PART_FADING);
 
   if (!CMirrors::bRenderingReflection) {
     float zFix = smallestZUnit * gBufferFixAmount;
@@ -754,7 +758,9 @@ void RenderEffects() {
 
   CRenderer::RenderFirstPersonVehicle();
 
+  PerfMonitorBeginScenePart(PERF_SCENE_PART_POSTFX);
   CPostEffects::Render();
+  PerfMonitorEndScenePart(PERF_SCENE_PART_POSTFX);
 }
 
 // the scaled sizes go through SCALE_HUD_X and SCALE_HUD_Y: written out as `h /
@@ -1118,6 +1124,7 @@ void Idle(void *param) {
     RsMouseSetPos(&pos);
 
     PerfMonitorBeginPhase(PERF_PHASE_SCENE);
+    PerfMonitorBeginScenePart(PERF_SCENE_PART_PREP);
     CRenderer::ConstructRenderList();
 
     CRenderer::PreRender();
@@ -1126,10 +1133,12 @@ void Idle(void *param) {
     g_realTimeShadowMan.Update();
 
     CMirrors::BeforeMainRender();
+    PerfMonitorEndScenePart(PERF_SCENE_PART_PREP);
 
     // Render Scale (#5816, Frontend_PC.cpp's GetRenderScale): the 3D scene from
     // its clear to the motion blur at the setting's scale times the screen's
     // size, the HUD after it at the screen's (the renderers', not PC's)
+    PerfMonitorBeginScenePart(PERF_SCENE_PART_WORLD);
     PortRenderScaleBeginScene();
 
     if (CWeather::LightningFlash) {
@@ -1160,11 +1169,14 @@ void Idle(void *param) {
     // with the fog still whole at the far clip
     BeginFarClipBeyondFog();
     RenderScene();
+    PerfMonitorEndScenePart(PERF_SCENE_PART_WORLD);
 
     CVisibilityPlugins::RenderWeaponPedsForPC();
     CVisibilityPlugins::ResetWeaponPedsForPC();
 
+    PerfMonitorBeginScenePart(PERF_SCENE_PART_EFFECTS);
     RenderEffects();
+    PerfMonitorEndScenePart(PERF_SCENE_PART_EFFECTS);
     // #5781: after the effects, which depth-test against the scene, so they
     // have the far plane its depth has
     EndFarClipBeyondFog();

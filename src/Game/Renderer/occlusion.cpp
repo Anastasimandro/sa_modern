@@ -4,6 +4,7 @@
 #include "../Core/Camera.h"
 #include "../Core/Entity.h"
 #include "../Core/Game.h"
+#include "../Core/PerfMonitor.h"
 #include "../Maths/matrix.h"
 #include "../ModelInfo/ModelInfo.h"
 #include "../skeleton/skeleton.h"
@@ -570,8 +571,11 @@ bool CEntity::IsEntityOccluded() {
         if (COcclusion::aActiveOccluders[ActiveOcc].IsPointWithinOcclusionArea(
                 OnScreenCoors.x, OnScreenCoors.y, Size) &&
             COcclusion::aActiveOccluders[ActiveOcc].IsPointBehindOccluder(
-                Coors, GetBoundRadius()))
+                Coors, GetBoundRadius())) {
+          if (PerfMonitorEnabled)
+            PerfMonitorCountOccludedEntity();
           return true;
+        }
 
         if (COcclusion::aActiveOccluders[ActiveOcc].IsPointWithinOcclusionArea(
                 OnScreenCoors.x, OnScreenCoors.y, 0.0f)) {
@@ -679,9 +683,14 @@ bool CEntity::IsEntityOccluded() {
                        .IsPointBehindOccluder(vTest, 0.0f))
                 bVisible = true;
 
-              if (!bVisible)
+              if (!bVisible) {
+                if (PerfMonitorEnabled)
+                  PerfMonitorCountOccludedEntity();
                 return true;
+              }
             } else {
+              if (PerfMonitorEnabled)
+                PerfMonitorCountOccludedEntity();
               return true;
             }
           }

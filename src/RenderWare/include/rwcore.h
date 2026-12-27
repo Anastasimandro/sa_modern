@@ -152,7 +152,9 @@
       if (PerfMonitorEnabled) {                                                \
         PerfMonitorCountState(PERF_STATE_FVF);                                 \
       }                                                                        \
+      PERF_D3D_BEGIN(PERF_D3D_DECLARATION);                                    \
       IDirect3DDevice9_SetFVF(_RwD3DDevice, (_fvf));                           \
+      PERF_D3D_END(PERF_D3D_DECLARATION);                                      \
     }                                                                          \
   }                                                                            \
   MACRO_STOP
@@ -164,8 +166,10 @@
       if (PerfMonitorEnabled) {                                                \
         PerfMonitorCountState(PERF_STATE_DECLARATION);                         \
       }                                                                        \
+      PERF_D3D_BEGIN(PERF_D3D_DECLARATION);                                    \
       IDirect3DDevice9_SetVertexDeclaration(                                   \
           _RwD3DDevice, (LPDIRECT3DVERTEXDECLARATION9)(_vertexDeclaration));   \
+      PERF_D3D_END(PERF_D3D_DECLARATION);                                      \
     }                                                                          \
   }                                                                            \
   MACRO_STOP
@@ -176,8 +180,10 @@
       if (PerfMonitorEnabled) {                                                \
         PerfMonitorCountState(PERF_STATE_VERTEX_SHADER);                       \
       }                                                                        \
+      PERF_D3D_BEGIN(PERF_D3D_SHADER);                                         \
       IDirect3DDevice9_SetVertexShader(_RwD3DDevice,                           \
                                        (LPDIRECT3DVERTEXSHADER9)(_shader));    \
+      PERF_D3D_END(PERF_D3D_SHADER);                                           \
     }                                                                          \
   }                                                                            \
   MACRO_STOP
@@ -188,8 +194,10 @@
       if (PerfMonitorEnabled) {                                                \
         PerfMonitorCountState(PERF_STATE_PIXEL_SHADER);                        \
       }                                                                        \
+      PERF_D3D_BEGIN(PERF_D3D_SHADER);                                         \
       IDirect3DDevice9_SetPixelShader(_RwD3DDevice,                            \
                                       (LPDIRECT3DPIXELSHADER9)(_shader));      \
+      PERF_D3D_END(PERF_D3D_SHADER);                                           \
     }                                                                          \
   }                                                                            \
   MACRO_STOP
@@ -200,8 +208,10 @@
       if (PerfMonitorEnabled) {                                                \
         PerfMonitorCountState(PERF_STATE_INDICES);                             \
       }                                                                        \
+      PERF_D3D_BEGIN(PERF_D3D_INDICES);                                        \
       IDirect3DDevice9_SetIndices(_RwD3DDevice,                                \
                                   (LPDIRECT3DINDEXBUFFER9)(_indexBuffer));     \
+      PERF_D3D_END(PERF_D3D_INDICES);                                          \
     }                                                                          \
   }                                                                            \
   MACRO_STOP
@@ -211,9 +221,11 @@
     if (PerfMonitorEnabled) {                                                  \
       PerfMonitorCountState(PERF_STATE_VS_CONST);                              \
     }                                                                          \
+    PERF_D3D_BEGIN(PERF_D3D_CONSTANTS);                                        \
     IDirect3DDevice9_SetVertexShaderConstantF(                                 \
         _RwD3DDevice, (_registerAddress), (const float *)(_constantData),      \
         (_constantCount));                                                     \
+    PERF_D3D_END(PERF_D3D_CONSTANTS);                                          \
   }                                                                            \
   MACRO_STOP
 #define RwD3D9SetPixelShaderConstant(_registerAddress, _constantData,          \
@@ -222,9 +234,11 @@
     if (PerfMonitorEnabled) {                                                  \
       PerfMonitorCountState(PERF_STATE_PS_CONST);                              \
     }                                                                          \
+    PERF_D3D_BEGIN(PERF_D3D_CONSTANTS);                                        \
     IDirect3DDevice9_SetPixelShaderConstantF(_RwD3DDevice, (_registerAddress), \
                                              (const float *)(_constantData),   \
                                              (_constantCount));                \
+    PERF_D3D_END(PERF_D3D_CONSTANTS);                                          \
   }                                                                            \
   MACRO_STOP
 #define RwD3D9DrawIndexedPrimitive(_primitiveType, _baseVertexIndex,           \
@@ -236,9 +250,11 @@
       PerfMonitorCountDraw((_numPrimitives), (_numVertices),                   \
                            (_numPrimitives) * 3, 1, 0);                        \
     }                                                                          \
+    PERF_D3D_BEGIN(PERF_D3D_DRAW_INDEXED);                                     \
     IDirect3DDevice9_DrawIndexedPrimitive(                                     \
         _RwD3DDevice, (D3DPRIMITIVETYPE)(_primitiveType), (_baseVertexIndex),  \
         (_minIndex), (_numVertices), (_startIndex), (_numPrimitives));         \
+    PERF_D3D_END(PERF_D3D_DRAW_INDEXED);                                       \
   }                                                                            \
   MACRO_STOP
 #define RwD3D9DrawPrimitive(_primitiveType, _startVertex, _numPrimitives)      \
@@ -247,9 +263,11 @@
     if (PerfMonitorEnabled) {                                                  \
       PerfMonitorCountDraw((_numPrimitives), (_numPrimitives) * 3, 0, 0, 0);   \
     }                                                                          \
+    PERF_D3D_BEGIN(PERF_D3D_DRAW);                                             \
     IDirect3DDevice9_DrawPrimitive(_RwD3DDevice,                               \
                                    (D3DPRIMITIVETYPE)(_primitiveType),         \
                                    (_startVertex), (_numPrimitives));          \
+    PERF_D3D_END(PERF_D3D_DRAW);                                               \
   }                                                                            \
   MACRO_STOP
 #define RwD3D9DrawIndexedPrimitiveUP(                                          \
@@ -263,10 +281,12 @@
       PerfMonitorCountDraw((_numPrimitives), (_numVertices),                   \
                            (_numPrimitives) * 3, 1, 1);                        \
     }                                                                          \
+    PERF_D3D_BEGIN(PERF_D3D_DRAW_UP);                                          \
     IDirect3DDevice9_DrawIndexedPrimitiveUP(                                   \
         _RwD3DDevice, (D3DPRIMITIVETYPE)(_primitiveType), (_minIndex),         \
         (_numVertices), (_numPrimitives), (_indexData), D3DFMT_INDEX16,        \
         (_vertexStreamZeroData), (_VertexStreamZeroStride));                   \
+    PERF_D3D_END(PERF_D3D_DRAW_UP);                                            \
   }                                                                            \
   MACRO_STOP
 #define RwD3D9DrawPrimitiveUP(_primitiveType, _numPrimitives,                  \
@@ -277,9 +297,11 @@
     if (PerfMonitorEnabled) {                                                  \
       PerfMonitorCountDraw((_numPrimitives), (_numPrimitives) * 3, 0, 0, 1);   \
     }                                                                          \
+    PERF_D3D_BEGIN(PERF_D3D_DRAW_UP);                                          \
     IDirect3DDevice9_DrawPrimitiveUP(                                          \
         _RwD3DDevice, (D3DPRIMITIVETYPE)(_primitiveType), (_numPrimitives),    \
         (_vertexStreamZeroData), (_VertexStreamZeroStride));                   \
+    PERF_D3D_END(PERF_D3D_DRAW_UP);                                            \
   }                                                                            \
   MACRO_STOP
 #else

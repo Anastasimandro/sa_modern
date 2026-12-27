@@ -3,6 +3,9 @@
 #include <rpworld.h>
 #include <rwcore.h>
 
+#include <stdint.h>
+#include <string.h>
+
 #include "../../Core/dma.h"
 
 // the pass configuration is kept in the material's specular surface property:
@@ -59,6 +62,46 @@ D3D9MeshMayHaveTranslucentTexels(const RxD3D9InstanceData *instancedData) {
       return true;
   }
   return false;
+}
+
+inline void D3D9DeepHashMix(uint64_t &hash, uint64_t value) {
+  hash ^= value;
+  hash *= 1099511628211ULL;
+}
+
+inline uint64_t D3D9DeepFloatBits(float value) {
+  uint32_t bits = 0;
+  memcpy(&bits, &value, sizeof(bits));
+  return (uint64_t)bits;
+}
+
+// Diagnostic key for one building mesh's effective draw state: replacing
+// meshes with equal keys by one draw is the upper bound for state batching.
+inline uint64_t
+D3D9BuildingMeshStateHash(const RpMaterial *material,
+                          const RxD3D9InstanceData *instancedData,
+                          RwUInt32 geometryFlags, bool isDN,
+                          RwUInt32 matPassMask, const RwTexture *envTexture) {
+  uint64_t hash = 1469598103934665603ULL;
+  uint32_t color = 0;
+  if (material != nullptr) {
+    memcpy(&color, &material->color, sizeof(color));
+  }
+  D3D9DeepHashMix(
+      hash,
+      (uint64_t)(uintptr_t)(material != nullptr ? material->texture : nullptr));
+  D3D9DeepHashMix(hash, color);
+  if (material != nullptr) {
+    D3D9DeepHashMix(hash, D3D9DeepFloatBits(material->surfaceProps.ambient));
+    D3D9DeepHashMix(hash, D3D9DeepFloatBits(material->surfaceProps.diffuse));
+    D3D9DeepHashMix(hash, D3D9DeepFloatBits(material->surfaceProps.specular));
+  }
+  D3D9DeepHashMix(hash, geometryFlags);
+  D3D9DeepHashMix(hash, instancedData->vertexAlpha ? 1 : 0);
+  D3D9DeepHashMix(hash, isDN ? 1 : 0);
+  D3D9DeepHashMix(hash, matPassMask & CBMATFX_PASS_BITS);
+  D3D9DeepHashMix(hash, (uint64_t)(uintptr_t)envTexture);
+  return hash;
 }
 
 // 0x5DA790 and 0x5DAAC0 (CustomPipelinesCommon.cpp)

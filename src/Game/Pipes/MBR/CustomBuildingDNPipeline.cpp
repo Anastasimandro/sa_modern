@@ -396,6 +396,8 @@ void CCustomBuildingDNPipeline::CustomPipeRenderCB(RwResEntry *repEntry,
 
   RwD3D9SetVertexDeclaration(resEntryHeader->vertexDeclaration);
 
+  int drawnMeshes = 0;
+  RpGeometry *geometry = RpAtomicGetGeometry(atomic);
   numMeshes = resEntryHeader->numMeshes;
   while (numMeshes-- > 0) {
     RpMaterial *material = instancedData->material;
@@ -413,6 +415,15 @@ void CCustomBuildingDNPipeline::CustomPipeRenderCB(RwResEntry *repEntry,
     // byte load and `and bl, 1`
     const uint32 matPassMask = CBMATFX_GET_PASS_CFG(material);
     const bool envMap = matPassMask & CBMATFX_ENVMAP_PASS_BIT;
+    if (PerfMonitorDeepEnabled && !CRendererAlphaEdgesPass) {
+      PerfMonitorDeepRecordBuildingMesh(
+          material != nullptr ? material->texture : nullptr,
+          D3D9BuildingMeshStateHash(
+              material, instancedData, RpGeometryGetFlags(geometry), true,
+              matPassMask, envMap ? pEnvMatData->pEnvTexture : nullptr),
+          D3D9MeshMayHaveTranslucentTexels(instancedData) ? 1 : 0);
+    }
+    drawnMeshes++;
 
     RwD3D9SetTextureStageState(1, D3DTSS_COLOROP, D3DTOP_DISABLE);
     RwD3D9SetTextureStageState(2, D3DTSS_COLOROP, D3DTOP_DISABLE);
@@ -495,6 +506,10 @@ void CCustomBuildingDNPipeline::CustomPipeRenderCB(RwResEntry *repEntry,
     }
 
     instancedData++;
+  }
+
+  if (PerfMonitorDeepEnabled && !CRendererAlphaEdgesPass) {
+    PerfMonitorDeepRecordBuildingAtomic(geometry, drawnMeshes);
   }
 
   RwD3D9SetTextureStageState(1, D3DTSS_COLOROP, D3DTOP_DISABLE);

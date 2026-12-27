@@ -47,16 +47,49 @@ enum PerfMonitorDrawCategory {
   PERF_DRAW_COUNT
 };
 
+enum PerfMonitorScenePart {
+  PERF_SCENE_PART_PREP = 0,
+  PERF_SCENE_PART_WORLD,
+  PERF_SCENE_PART_ENTITIES,
+  PERF_SCENE_PART_FADING,
+  PERF_SCENE_PART_EFFECTS,
+  PERF_SCENE_PART_POSTFX,
+  PERF_SCENE_PART_COUNT
+};
+
+enum PerfMonitorD3DCall {
+  PERF_D3D_DRAW_INDEXED = 0,
+  PERF_D3D_DRAW,
+  PERF_D3D_DRAW_UP,
+  PERF_D3D_TEXTURE,
+  PERF_D3D_RENDER_STATE,
+  PERF_D3D_TEX_STAGE_STATE,
+  PERF_D3D_SAMPLER_STATE,
+  PERF_D3D_STREAM,
+  PERF_D3D_INDICES,
+  PERF_D3D_DECLARATION,
+  PERF_D3D_TRANSFORM,
+  PERF_D3D_SHADER,
+  PERF_D3D_CONSTANTS,
+  PERF_D3D_MATERIAL,
+  PERF_D3D_LIGHTS,
+  PERF_D3D_OTHER,
+  PERF_D3D_COUNT
+};
+
 #ifdef __cplusplus
 extern "C" {
 #endif
 
 extern int PerfMonitorEnabled;
+extern int PerfMonitorDeepEnabled;
 
 void PerfMonitorBeginFrame(int menu);
 void PerfMonitorEndFrame(void);
 void PerfMonitorBeginPhase(int phase);
 void PerfMonitorEndPhase(int phase);
+void PerfMonitorBeginScenePart(int part);
+void PerfMonitorEndScenePart(int part);
 void PerfMonitorRenderOverlay(void);
 void PerfMonitorShutdown(void);
 
@@ -68,8 +101,31 @@ void PerfMonitorCountRenderStateId(uint32_t state);
 void PerfMonitorCountMaterialSet(void);
 void PerfMonitorCountCulledMesh(void);
 void PerfMonitorCountCulledEntity(void);
+void PerfMonitorCountOccludedEntity(void);
 void PerfMonitorSetRenderer(const char *name);
 void PerfMonitorEvent(const char *name);
+
+/* Deep diagnostics (GTASA_PERF_DEEP=1): per-call D3D9 time and building
+   texture/material/geometry reuse. The macros branch on the disabled flag so
+   normal runs pay almost nothing. */
+void PerfMonitorDeepD3DBegin(int kind);
+void PerfMonitorDeepD3DEnd(int kind);
+void PerfMonitorDeepRecordBuildingAtomic(const void *geometry, int drawnMeshes);
+void PerfMonitorDeepRecordBuildingMesh(const void *texture, uint64_t stateHash,
+                                       int translucent);
+
+#define PERF_D3D_BEGIN(kind)                                                   \
+  do {                                                                         \
+    if (PerfMonitorDeepEnabled) {                                              \
+      PerfMonitorDeepD3DBegin(kind);                                           \
+    }                                                                          \
+  } while (0)
+#define PERF_D3D_END(kind)                                                     \
+  do {                                                                         \
+    if (PerfMonitorDeepEnabled) {                                              \
+      PerfMonitorDeepD3DEnd(kind);                                             \
+    }                                                                          \
+  } while (0)
 
 #ifdef __cplusplus
 }

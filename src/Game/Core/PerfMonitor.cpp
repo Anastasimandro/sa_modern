@@ -7,14 +7,20 @@
 #include <windows.h>
 
 /* <windows.h> ahead of the other Windows headers */
+#include <intrin.h>
 #include <psapi.h>
 #endif
 
 #include "../Animation/CutsceneMgr.h"
 #include "../FrontEnd/Frontend.h"
+#include "../Peds/Ped.h"
 #include "../Renderer/sprite2d.h"
+#include "../Renderer/weather.h"
 #include "../skeleton/skeleton.h"
+#include "Camera.h"
+#include "Clock.h"
 #include "Game.h"
+#include "player.h"
 
 #include <rwcore.h>
 
@@ -35,6 +41,7 @@ extern "C" float PortRenderScale(void);
 extern uint32 gGameState;
 
 extern "C" int PerfMonitorEnabled = 0;
+extern "C" int PerfMonitorDeepEnabled = 0;
 
 namespace {
 
@@ -55,6 +62,18 @@ struct PerfCounters {
   uint64_t materialSets;
   uint64_t culledMeshes;
   uint64_t culledEntities;
+  uint64_t occludedEntities;
+  uint64_t scenePartUs[PERF_SCENE_PART_COUNT];
+  uint64_t d3dUs[PERF_D3D_COUNT];
+  uint64_t deepStateIds[256];
+  uint64_t deepBuildingAtomics;
+  uint64_t deepBuildingAtomicsCulled;
+  uint64_t deepBuildingMeshes;
+  uint64_t deepBuildingTranslucentMeshes;
+  uint64_t deepBuildingUniqueTextures;
+  uint64_t deepBuildingUniqueBuckets;
+  uint64_t deepBuildingRepeatedAtomics;
+  uint64_t deepBuildingRepeatedDraws;
 };
 
 struct PerfFrame {
@@ -177,6 +196,14 @@ uint64_t NowUs() {
 
 double UsToMs(uint64_t us) { return (double)us / 1000.0; }
 
+uint64_t DeepNowCycles() {
+#ifdef _WIN32
+  return (uint64_t)__rdtsc();
+#else
+  return NowUs();
+#endif
+}
+
 const char *LowerEq(const char *value, const char *literal) {
   if (value == nullptr || literal == nullptr) {
     return nullptr;
@@ -206,6 +233,7 @@ bool EnvBool(const char *name) {
 FILE *gLogFile = nullptr;
 FILE *gFramesFile = nullptr;
 bool gOverlay = false;
+bool gDeep = false;
 bool gInitialised = false;
 bool gShutdown = false;
 uint64_t gIntervalUs = 1000000;
@@ -220,6 +248,54 @@ PerfAgg gInterval;
 PerfAgg gOverall;
 uint64_t gTotalFrames = 0;
 uint64_t gRenderStateIdCounts[256];
+uint64_t gScenePartStartUs[PERF_SCENE_PART_COUNT];
+uint64_t gD3DCallStart[PERF_D3D_COUNT];
+double gDeepCyclesPerUs = 1.0;
+
+uint32_t DeepHash64(uint64_t x) {
+  x ^= x >> 33;
+  x *= 0xff51afd7ed558ccdULL;
+  x ^= x >> 33;
+  x *= 0xc4ceb9fe1a85ec53ULL;
+  x ^= x >> 33;
+  return (uint32_t)x;
+}
+
+struct DeepHashSet {
+  static const int kCapacity = 16384;
+  uint64_t keys[kCapacity];
+  uint32_t stamps[kCapacity];
+  uint32_t stamp;
+  void Init() { Reset(); }
+  void Reset() {
+    memset(stamps, 0, sizeof(stamps));
+    stamp = 1;
+  }
+  void NextFrame() {
+    stamp++;
+    if (stamp == 0) {
+      memset(stamps, 0, sizeof(stamps));
+      stamp = 1;
+    }
+  }
+  /* true when key was not in the set this frame */
+  bool Insert(uint64_t key) {
+    uint32_t h = DeepHash64(key) & (kCapacity - 1);
+    while (stamps[h] == stamp) {
+      if (keys[h] == key) {
+        return false;
+      }
+      h = (h + 1) & (kCapacity - 1);
+    }
+    stamps[h] = stamp;
+    keys[h] = key;
+    return true;
+  }
+};
+
+DeepHashSet gDeepTextures;
+DeepHashSet gDeepBuckets;
+DeepHashSet gDeepGeometries;
 
 uint64_t gRollingDtUs[kRolling];
 int gRollingPos = 0;
@@ -276,6 +352,24 @@ void AddCounters(PerfCounters *to, const PerfCounters *from) {
   to->materialSets += from->materialSets;
   to->culledMeshes += from->culledMeshes;
   to->culledEntities += from->culledEntities;
+  to->occludedEntities += from->occludedEntities;
+  for (int i = 0; i < PERF_SCENE_PART_COUNT; i++) {
+    to->scenePartUs[i] += from->scenePartUs[i];
+  }
+  for (int i = 0; i < PERF_D3D_COUNT; i++) {
+    to->d3dUs[i] += from->d3dUs[i];
+  }
+  for (int i = 0; i < 256; i++) {
+    to->deepStateIds[i] += from->deepStateIds[i];
+  }
+  to->deepBuildingAtomics += from->deepBuildingAtomics;
+  to->deepBuildingAtomicsCulled += from->deepBuildingAtomicsCulled;
+  to->deepBuildingMeshes += from->deepBuildingMeshes;
+  to->deepBuildingTranslucentMeshes += from->deepBuildingTranslucentMeshes;
+  to->deepBuildingUniqueTextures += from->deepBuildingUniqueTextures;
+  to->deepBuildingUniqueBuckets += from->deepBuildingUniqueBuckets;
+  to->deepBuildingRepeatedAtomics += from->deepBuildingRepeatedAtomics;
+  to->deepBuildingRepeatedDraws += from->deepBuildingRepeatedDraws;
 }
 
 void AddFrame(PerfAgg *agg, const PerfFrame *frame) {
@@ -385,6 +479,72 @@ double AvgCount(uint64_t total, int frames) {
   return frames > 0 ? (double)total / (double)frames : 0.0;
 }
 
+double AvgUsMs(uint64_t totalUs, int frames) {
+  return frames > 0 ? UsToMs(totalUs / (uint64_t)frames) : 0.0;
+}
+
+static const char *kScenePartNames[PERF_SCENE_PART_COUNT] = {
+    "prep", "world", "entities", "fading", "effects", "postfx"};
+static const char *kD3DCallNames[PERF_D3D_COUNT] = {
+    "draw_indexed", "draw",        "draw_up",   "texture",
+    "render_state", "tex_stage",   "sampler",   "stream",
+    "indices",      "declaration", "transform", "shader",
+    "constants",    "material",    "lights",    "other"};
+
+void WriteScenePartsJson(FILE *file, const PerfCounters *c, int frames) {
+  fputc('{', file);
+  for (int i = 0; i < PERF_SCENE_PART_COUNT; i++) {
+    if (i > 0) {
+      fputc(',', file);
+    }
+    fprintf(file, "\"%s\":%.2f", kScenePartNames[i],
+            AvgUsMs(c->scenePartUs[i], frames));
+  }
+  fputc('}', file);
+}
+
+void WriteD3DTimeJson(FILE *file, const PerfCounters *c, int frames) {
+  fputc('{', file);
+  for (int i = 0; i < PERF_D3D_COUNT; i++) {
+    if (i > 0) {
+      fputc(',', file);
+    }
+    const double ms = frames > 0 ? ((double)c->d3dUs[i] / gDeepCyclesPerUs) /
+                                       (double)frames / 1000.0
+                                 : 0.0;
+    fprintf(file, "\"%s\":%.3f", kD3DCallNames[i], ms);
+  }
+  fputc('}', file);
+}
+
+void WriteTopRenderStatesJson(FILE *file, const uint64_t *counts, int frames) {
+  bool used[256];
+  memset(used, 0, sizeof(used));
+  fputc('[', file);
+  int written = 0;
+  for (int n = 0; n < 12; n++) {
+    int best = -1;
+    for (int id = 0; id < 256; id++) {
+      if (counts[id] == 0 || used[id]) {
+        continue;
+      }
+      if (best < 0 || counts[id] > counts[best]) {
+        best = id;
+      }
+    }
+    if (best < 0) {
+      break;
+    }
+    used[best] = true;
+    if (written > 0) {
+      fputc(',', file);
+    }
+    fprintf(file, "[%d,%.2f]", best, AvgCount(counts[best], frames));
+    written++;
+  }
+  fputc(']', file);
+}
+
 void EmitEvent(const char *name, int gameState, int menu, int cutscene,
                int area, float renderScale) {
   if (!gLogFile) {
@@ -410,11 +570,12 @@ void WriteCountersJson(FILE *file, const PerfCounters *c, int frames) {
   fprintf(file,
           "{\"draw_calls\":%.2f,\"primitives\":%.2f,\"vertices\":%.2f,"
           "\"indices\":%.2f,\"up_draws\":%.2f,\"culled_meshes\":%.2f,"
-          "\"culled_entities\":%.2f}",
+          "\"culled_entities\":%.2f,\"occluded_entities\":%.2f}",
           AvgCount(c->drawCalls, frames), AvgCount(c->primitives, frames),
           AvgCount(c->vertices, frames), AvgCount(c->indices, frames),
           AvgCount(c->upDraws, frames), AvgCount(c->culledMeshes, frames),
-          AvgCount(c->culledEntities, frames));
+          AvgCount(c->culledEntities, frames),
+          AvgCount(c->occludedEntities, frames));
 }
 
 void WriteStateJson(FILE *file, const PerfCounters *c, int frames) {
@@ -518,7 +679,9 @@ void EmitSample() {
           waitAvgMs, phaseAvg[PERF_PHASE_PROCESS], phaseAvg[PERF_PHASE_SCENE],
           phaseAvg[PERF_PHASE_MENU], phaseAvg[PERF_PHASE_HUD],
           phaseAvg[PERF_PHASE_PRESENT], otherAvg);
-  fprintf(gLogFile, "\"draw\":");
+  fprintf(gLogFile, "\"scene_parts\":");
+  WriteScenePartsJson(gLogFile, &gInterval.counters, gInterval.frames);
+  fprintf(gLogFile, ",\"draw\":");
   WriteCountersJson(gLogFile, &gInterval.counters, gInterval.frames);
   fprintf(gLogFile, ",\"state\":");
   WriteStateJson(gLogFile, &gInterval.counters, gInterval.frames);
@@ -532,12 +695,47 @@ void EmitSample() {
           (int)RsGlobal.screenWidth, (int)RsGlobal.screenHeight,
           PortRenderScale());
   WriteJsonString(gLogFile, gRendererName);
+  CVector playerPos(0.0f, 0.0f, 0.0f);
+  const CPlayerPed *player = FindPlayerPed();
+  if (player != nullptr) {
+    playerPos = player->GetPosition();
+  }
+  const CVector cameraPos = TheCamera.GetPosition();
   fprintf(gLogFile,
           "},\"game\":{\"state\":%d,\"menu\":%d,\"cutscene\":%d,\"area\":%d},"
-          "\"mem\":{\"working_set_mb\":%.1f,\"private_mb\":%.1f}}\n",
+          "\"player\":{\"x\":%.2f,\"y\":%.2f,\"z\":%.2f},"
+          "\"cam\":{\"x\":%.2f,\"y\":%.2f,\"z\":%.2f},"
+          "\"clock\":{\"h\":%d,\"m\":%d},"
+          "\"weather\":{\"type\":%d,\"rain\":%.2f,\"fog\":%.2f},"
+          "\"mem\":{\"working_set_mb\":%.1f,\"private_mb\":%.1f}",
           (int)gGameState, FrontEndMenuManager.m_bMenuActive ? 1 : 0,
           CCutsceneMgr::IsCutsceneRunning() ? 1 : 0, CGame::currArea,
+          playerPos.x, playerPos.y, playerPos.z, cameraPos.x, cameraPos.y,
+          cameraPos.z, (int)CClock::GetGameClockHours(),
+          (int)CClock::GetGameClockMinutes(), (int)CWeather::NewWeatherType,
+          CWeather::Rain, CWeather::Foggyness,
           (double)gMemWorkingSetKB / 1024.0, (double)gMemPrivateKB / 1024.0);
+  if (gDeep && PerfMonitorDeepEnabled) {
+    const PerfCounters *c = &gInterval.counters;
+    fprintf(gLogFile,
+            ",\"deep\":{\"building\":{\"atomics\":%.2f,\"atomics_culled\":%.2f,"
+            "\"meshes\":%.2f,\"translucent_meshes\":%.2f,"
+            "\"unique_textures\":%.2f,\"unique_buckets\":%.2f,"
+            "\"repeated_atomics\":%.2f,\"repeated_draws\":%.2f},\"d3d_ms\":",
+            AvgCount(c->deepBuildingAtomics, gInterval.frames),
+            AvgCount(c->deepBuildingAtomicsCulled, gInterval.frames),
+            AvgCount(c->deepBuildingMeshes, gInterval.frames),
+            AvgCount(c->deepBuildingTranslucentMeshes, gInterval.frames),
+            AvgCount(c->deepBuildingUniqueTextures, gInterval.frames),
+            AvgCount(c->deepBuildingUniqueBuckets, gInterval.frames),
+            AvgCount(c->deepBuildingRepeatedAtomics, gInterval.frames),
+            AvgCount(c->deepBuildingRepeatedDraws, gInterval.frames));
+    WriteD3DTimeJson(gLogFile, c, gInterval.frames);
+    fprintf(gLogFile, ",\"top_render_states\":");
+    WriteTopRenderStatesJson(gLogFile, c->deepStateIds, gInterval.frames);
+    fputc('}', gLogFile);
+  }
+  fprintf(gLogFile, "}\n");
   fflush(gLogFile);
   gLastSampleUs = NowUs();
   ResetAgg(&gInterval);
@@ -672,7 +870,7 @@ void EmitSummary() {
       "\"frame_ms\":{\"avg\":%.2f,\"min\":%.2f,\"max\":%.2f,"
       "\"p50\":%.2f,\"p95\":%.2f,\"p99\":%.2f},\"work_ms\":%.2f,"
       "\"phases\":{\"process\":%.2f,\"scene\":%.2f,\"menu\":%.2f,"
-      "\"hud\":%.2f,\"present\":%.2f},\"draw\":",
+      "\"hud\":%.2f,\"present\":%.2f},",
       nowS, nowS, (unsigned long long)gOverall.frames, fpsAvg, fpsMin, fpsMax,
       frameAvgMs, UsToMs(gOverall.dtMinUs), UsToMs(gOverall.dtMaxUs), p50, p95,
       p99, workAvgMs, PhaseAvgMs(&gOverall, PERF_PHASE_PROCESS),
@@ -680,6 +878,9 @@ void EmitSummary() {
       PhaseAvgMs(&gOverall, PERF_PHASE_MENU),
       PhaseAvgMs(&gOverall, PERF_PHASE_HUD),
       PhaseAvgMs(&gOverall, PERF_PHASE_PRESENT));
+  fprintf(gLogFile, ",\"scene_parts\":");
+  WriteScenePartsJson(gLogFile, &gOverall.counters, gOverall.frames);
+  fprintf(gLogFile, ",\"draw\":");
   WriteCountersJson(gLogFile, &gOverall.counters, gOverall.frames);
   fprintf(gLogFile, ",\"state\":");
   WriteStateJson(gLogFile, &gOverall.counters, gOverall.frames);
@@ -687,30 +888,27 @@ void EmitSummary() {
   WriteDrawCategoriesJson(gLogFile, &gOverall.counters, gOverall.frames);
   fprintf(gLogFile, ",\"material_sets\":%.2f",
           AvgCount(gOverall.counters.materialSets, gOverall.frames));
-  fprintf(gLogFile, ",\"top_render_states\":[");
-  bool used[256];
-  memset(used, 0, sizeof(used));
-  for (int n = 0; n < 12; n++) {
-    int best = -1;
-    for (int id = 0; id < 256; id++) {
-      if (gRenderStateIdCounts[id] == 0 || used[id]) {
-        continue;
-      }
-      if (best < 0 || gRenderStateIdCounts[id] > gRenderStateIdCounts[best]) {
-        best = id;
-      }
-    }
-    if (best < 0) {
-      break;
-    }
-    used[best] = true;
-    if (n > 0) {
-      fputc(',', gLogFile);
-    }
-    fprintf(gLogFile, "[%d,%.2f]", best,
-            AvgCount(gRenderStateIdCounts[best], gOverall.frames));
+  fprintf(gLogFile, ",\"top_render_states\":");
+  WriteTopRenderStatesJson(gLogFile, gRenderStateIdCounts, gOverall.frames);
+  if (gDeep && PerfMonitorDeepEnabled) {
+    const PerfCounters *c = &gOverall.counters;
+    fprintf(gLogFile,
+            ",\"deep\":{\"building\":{\"atomics\":%.2f,\"atomics_culled\":%.2f,"
+            "\"meshes\":%.2f,\"translucent_meshes\":%.2f,"
+            "\"unique_textures\":%.2f,\"unique_buckets\":%.2f,"
+            "\"repeated_atomics\":%.2f,\"repeated_draws\":%.2f},\"d3d_ms\":",
+            AvgCount(c->deepBuildingAtomics, gOverall.frames),
+            AvgCount(c->deepBuildingAtomicsCulled, gOverall.frames),
+            AvgCount(c->deepBuildingMeshes, gOverall.frames),
+            AvgCount(c->deepBuildingTranslucentMeshes, gOverall.frames),
+            AvgCount(c->deepBuildingUniqueTextures, gOverall.frames),
+            AvgCount(c->deepBuildingUniqueBuckets, gOverall.frames),
+            AvgCount(c->deepBuildingRepeatedAtomics, gOverall.frames),
+            AvgCount(c->deepBuildingRepeatedDraws, gOverall.frames));
+    WriteD3DTimeJson(gLogFile, c, gOverall.frames);
+    fputc('}', gLogFile);
   }
-  fprintf(gLogFile, "],\"renderer\":");
+  fprintf(gLogFile, ",\"renderer\":");
   WriteJsonString(gLogFile, gRendererName);
   fprintf(gLogFile, "}\n");
   fflush(gLogFile);
@@ -740,6 +938,7 @@ void EnsureInit() {
     gIntervalUs = (uint64_t)ms * 1000;
   }
   gOverlay = EnvBool("GTASA_PERF_OVERLAY");
+  gDeep = EnvBool("GTASA_PERF_DEEP");
   bool logFrames = EnvBool("GTASA_PERF_LOG_FRAMES");
 
   char generated[128];
@@ -772,9 +971,34 @@ void EnsureInit() {
 
   if (!gLogFile && !gOverlay) {
     PerfMonitorEnabled = 0;
+    PerfMonitorDeepEnabled = 0;
     return;
   }
   PerfMonitorEnabled = 1;
+  PerfMonitorDeepEnabled = gDeep ? 1 : 0;
+  if (PerfMonitorDeepEnabled) {
+    gDeepTextures.Init();
+    gDeepBuckets.Init();
+    gDeepGeometries.Init();
+    memset(gScenePartStartUs, 0, sizeof(gScenePartStartUs));
+    memset(gD3DCallStart, 0, sizeof(gD3DCallStart));
+#ifdef _WIN32
+    {
+      uint64_t c0 = (uint64_t)__rdtsc();
+      uint64_t t0 = NowUs();
+      while (NowUs() - t0 < 20000) {
+      }
+      uint64_t c1 = (uint64_t)__rdtsc();
+      uint64_t t1 = NowUs();
+      if (t1 > t0 && c1 > c0) {
+        gDeepCyclesPerUs = (double)(c1 - c0) / (double)(t1 - t0);
+      }
+      if (gDeepCyclesPerUs <= 0.0) {
+        gDeepCyclesPerUs = 1.0;
+      }
+    }
+#endif
+  }
   if (gLogFile) {
     fprintf(gLogFile,
             "{\"type\":\"start\",\"version\":1,\"interval_ms\":%.1f,"
@@ -1058,6 +1282,12 @@ void PerfMonitorBeginFrame(int menu) {
   }
   memset(&gCurrentFrame, 0, sizeof(gCurrentFrame));
   memset(gPhaseStartUs, 0, sizeof(gPhaseStartUs));
+  memset(gScenePartStartUs, 0, sizeof(gScenePartStartUs));
+  if (PerfMonitorDeepEnabled) {
+    gDeepTextures.NextFrame();
+    gDeepBuckets.NextFrame();
+    gDeepGeometries.NextFrame();
+  }
   gCurrentFrame.menu = menu ? 1 : 0;
   gFrameStartUs = now;
   gFrameEndUs = 0;
@@ -1093,6 +1323,28 @@ void PerfMonitorEndPhase(int phase) {
   }
 }
 
+void PerfMonitorBeginScenePart(int part) {
+  if (!PerfMonitorEnabled || !gHaveFrame || part < 0 ||
+      part >= PERF_SCENE_PART_COUNT) {
+    return;
+  }
+  gScenePartStartUs[part] = NowUs();
+}
+
+void PerfMonitorEndScenePart(int part) {
+  if (!PerfMonitorEnabled || !gHaveFrame || part < 0 ||
+      part >= PERF_SCENE_PART_COUNT) {
+    return;
+  }
+  if (gScenePartStartUs[part] != 0) {
+    uint64_t now = NowUs();
+    if (now >= gScenePartStartUs[part]) {
+      gCurrentFrame.counters.scenePartUs[part] += now - gScenePartStartUs[part];
+    }
+    gScenePartStartUs[part] = 0;
+  }
+}
+
 void PerfMonitorCountDraw(uint32_t primitives, uint32_t vertices,
                           uint32_t indices, int indexed, int up) {
   if (!PerfMonitorEnabled) {
@@ -1125,6 +1377,9 @@ void PerfMonitorCountState(int kind) {
 void PerfMonitorCountRenderStateId(uint32_t state) {
   if (PerfMonitorEnabled && state < 256) {
     gRenderStateIdCounts[state]++;
+    if (PerfMonitorDeepEnabled) {
+      gCurrentFrame.counters.deepStateIds[state]++;
+    }
   }
 }
 
@@ -1143,6 +1398,70 @@ void PerfMonitorCountCulledMesh(void) {
 void PerfMonitorCountCulledEntity(void) {
   if (PerfMonitorEnabled) {
     gCurrentFrame.counters.culledEntities++;
+  }
+}
+
+void PerfMonitorCountOccludedEntity(void) {
+  if (PerfMonitorEnabled) {
+    gCurrentFrame.counters.occludedEntities++;
+  }
+}
+
+void PerfMonitorDeepD3DBegin(int kind) {
+  if (!PerfMonitorEnabled || !PerfMonitorDeepEnabled || kind < 0 ||
+      kind >= PERF_D3D_COUNT) {
+    return;
+  }
+  gD3DCallStart[kind] = DeepNowCycles();
+}
+
+void PerfMonitorDeepD3DEnd(int kind) {
+  if (!PerfMonitorEnabled || !PerfMonitorDeepEnabled || kind < 0 ||
+      kind >= PERF_D3D_COUNT) {
+    return;
+  }
+  uint64_t start = gD3DCallStart[kind];
+  if (start != 0) {
+    uint64_t now = DeepNowCycles();
+    if (now >= start) {
+      gCurrentFrame.counters.d3dUs[kind] += now - start;
+    }
+    gD3DCallStart[kind] = 0;
+  }
+}
+
+void PerfMonitorDeepRecordBuildingAtomic(const void *geometry,
+                                         int drawnMeshes) {
+  if (!PerfMonitorEnabled || !PerfMonitorDeepEnabled) {
+    return;
+  }
+  PerfCounters *c = &gCurrentFrame.counters;
+  c->deepBuildingAtomics++;
+  if (drawnMeshes <= 0) {
+    c->deepBuildingAtomicsCulled++;
+    return;
+  }
+  if (!gDeepGeometries.Insert((uint64_t)(uintptr_t)geometry)) {
+    c->deepBuildingRepeatedAtomics++;
+    c->deepBuildingRepeatedDraws += (uint64_t)drawnMeshes;
+  }
+}
+
+void PerfMonitorDeepRecordBuildingMesh(const void *texture, uint64_t stateHash,
+                                       int translucent) {
+  if (!PerfMonitorEnabled || !PerfMonitorDeepEnabled) {
+    return;
+  }
+  PerfCounters *c = &gCurrentFrame.counters;
+  c->deepBuildingMeshes++;
+  if (translucent) {
+    c->deepBuildingTranslucentMeshes++;
+  }
+  if (gDeepTextures.Insert((uint64_t)(uintptr_t)texture)) {
+    c->deepBuildingUniqueTextures++;
+  }
+  if (gDeepBuckets.Insert(stateHash)) {
+    c->deepBuildingUniqueBuckets++;
   }
 }
 

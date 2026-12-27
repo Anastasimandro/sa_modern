@@ -389,8 +389,10 @@ RwBool rxD3D9SubmitNode(RxPipelineNodeInstance *self,
             PerfMonitorCountDraw(primCount, numVertices, 0, 0, 0);
             PerfMonitorCountDrawKind(PERF_DRAW_IM3D);
           }
+          PERF_D3D_BEGIN(PERF_D3D_DRAW);
           hr = IDirect3DDevice9_DrawPrimitive(_RwD3DDevice, primType,
                                               CurrentBaseIndex3D, primCount);
+          PERF_D3D_END(PERF_D3D_DRAW);
         }
       } else if (IndexBuffer3D != NULL && numIndices <= IM3DMAXINDICES) {
         /* One lockedVertices per path (class O, #3296) */
@@ -460,9 +462,11 @@ RwBool rxD3D9SubmitNode(RxPipelineNodeInstance *self,
               PerfMonitorCountDraw(primCount, numVertices, primCount * 3, 1, 0);
               PerfMonitorCountDrawKind(PERF_DRAW_IM3D);
             }
+            PERF_D3D_BEGIN(PERF_D3D_DRAW_INDEXED);
             hr = IDirect3DDevice9_DrawIndexedPrimitive(
                 _RwD3DDevice, primType, CurrentBaseIndex3D, 0, numVertices,
                 IB3DOffset, primCount);
+            PERF_D3D_END(PERF_D3D_DRAW_INDEXED);
 
             IB3DOffset += numIndices;
           }
@@ -530,8 +534,10 @@ RwBool rxD3D9SubmitNode(RxPipelineNodeInstance *self,
           PerfMonitorCountDraw(primCount, numVertices, 0, 0, 0);
           PerfMonitorCountDrawKind(PERF_DRAW_IM3D);
         }
+        PERF_D3D_BEGIN(PERF_D3D_DRAW);
         hr = IDirect3DDevice9_DrawPrimitive(_RwD3DDevice, primType,
                                             CurrentBaseIndex3D, primCount);
+        PERF_D3D_END(PERF_D3D_DRAW);
 
         if (SUCCEEDED(hr)) {
           return TRUE;
