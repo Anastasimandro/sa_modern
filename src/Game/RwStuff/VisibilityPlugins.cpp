@@ -27,8 +27,10 @@
 #include "../Vehicles/handlingMgr.h"
 
 #include "../Control/carctrl.h"
+#include "../Core/PerfMonitor.h"
 #include "../Core/Renderer.h"
 #include "../Peds/population.h"
+#include "../Renderer/VisibilityOcclusion.h"
 #include <stdint.h>
 
 // The file's own square macro, as Android's VisibilityPlugins.cpp has it (since
@@ -1255,7 +1257,23 @@ void CVisibilityPlugins::RenderOrderedList(CLinkList<AlphaObjectInfo> &list) {
 }
 
 void CVisibilityPlugins::RenderFadingEntities() {
-  RenderOrderedList(m_alphaEntityList);
+  for (CLink<AlphaObjectInfo> *pLink =
+           m_alphaEntityList.GetLast()->GetPrevious();
+       pLink != m_alphaEntityList.GetFirst(); pLink = pLink->GetPrevious()) {
+    if (pLink->item.RenderFn == RenderEntity) {
+      bool bCulled = false;
+      if (CVisibilityOcclusion::IsEnabled()) {
+        PerfMonitorBeginScenePart(PERF_SCENE_PART_VIS_TEST);
+        bCulled = CVisibilityOcclusion::CullEntity((CEntity *)pLink->item.pObj);
+        PerfMonitorEndScenePart(PERF_SCENE_PART_VIS_TEST);
+      }
+      if (bCulled) {
+        ((CEntity *)pLink->item.pObj)->UpdateStreamingUsage();
+        continue;
+      }
+    }
+    pLink->item.RenderFn(pLink->item.pObj, pLink->item.dist);
+  }
 
   RenderBoatAlphaAtomics();
 }

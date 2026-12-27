@@ -1039,6 +1039,10 @@ static bool IsEntityBoxVisibleInCamera(const CEntity &entity,
   return true;
 }
 
+void CEntity::UpdateStreamingUsage() {
+  CStreaming::RenderEntity(m_pLastRenderedLink);
+}
+
 bool CEntity::GetIsOnScreen() {
   PerfScenePartScope perfScope(PERF_SCENE_PART_GET_ON_SCREEN);
   CVector centre;

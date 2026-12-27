@@ -11,6 +11,7 @@
 #include <rpworld.h>
 #include <rwcore.h>
 
+#include <algorithm>
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -33,8 +34,6 @@ const float kNearClip = 0.5f;
 const float kDepthBiasBase = 0.75f;
 const float kDepthBiasScale = 0.004f;
 
-const float kInfinityDepth = 3.0e38f;
-
 struct ViewPoint {
   float x, y, z;
 };
@@ -51,6 +50,8 @@ CVector g_viewMatrixRow1;
 CVector g_viewMatrixRow2;
 CVector g_viewMatrixPos;
 float g_depth[kCellH * kCellW];
+// Max-depth quadtree over g_depth, levels 1 (2x2 cells) .. 6 (64x64 cells).
+float g_quad[7][kCellW * kCellH];
 ViewPoint g_viewVerts[kMaxViewVerts];
 CEntity *g_occluders[kMaxOccluderEntities];
 int g_numOccluders;
@@ -91,18 +92,24 @@ inline bool MaterialIsOpaque(const RpMaterial *pMaterial) {
   return true;
 }
 
-bool IsOpaqueBuildingAtomic(CEntity *pEntity, RpAtomic **ppAtomic,
-                            RpGeometry **ppGeometry) {
+// Cheap test used for both occluders and occludees. Opacity of the occludee's
+// own materials is irrelevant: if every fragment fails depth against a nearer
+// opaque occluder, the entity contributes no pixels.
+bool IsBuildingAtomicForCull(CEntity *pEntity, bool bAsOccluder,
+                             RpAtomic **ppAtomic, RpGeometry **ppGeometry) {
   if (pEntity == nullptr || !pEntity->GetIsTypeBuilding())
     return false;
-  if (pEntity->m_nFlags.bDistanceFade)
+  if (pEntity->m_nFlags.bHasRoadsignText)
+    return false;
+  if (bAsOccluder && pEntity->m_nFlags.bDistanceFade)
     return false;
   const int32 modelIndex = pEntity->GetModelIndex();
   if (modelIndex < 0)
     return false;
   CBaseModelInfo *pModelInfo = CModelInfo::GetModelInfo(modelIndex);
-  if (pModelInfo == nullptr || pModelInfo->GetAlpha() != MI_ALPHA_OPAQUE ||
-      pModelInfo->GetDontWriteZBuffer())
+  if (pModelInfo == nullptr || pModelInfo->GetDontWriteZBuffer())
+    return false;
+  if (bAsOccluder && pModelInfo->GetAlpha() != MI_ALPHA_OPAQUE)
     return false;
   CAtomicModelInfo *pAtomicInfo = pModelInfo->AsAtomicModelInfoPtr();
   if (pAtomicInfo == nullptr || pAtomicInfo->GetWetRoadReflection())
@@ -119,23 +126,6 @@ bool IsOpaqueBuildingAtomic(CEntity *pEntity, RpAtomic **ppAtomic,
       pGeometry->morphTarget[0].verts == nullptr)
     return false;
 
-  if (pGeometry->flags & rpGEOMETRYPRELIT) {
-    const RwRGBA *pPreLit = pGeometry->preLitLum;
-    if (pPreLit == nullptr)
-      return false;
-    for (RwInt32 i = 0; i < pGeometry->numVertices; i++) {
-      if (pPreLit[i].alpha != 255)
-        return false;
-    }
-  }
-
-  const RpMeshHeader *pHeader = pGeometry->mesh;
-  const RpMesh *pMesh = (const RpMesh *)(pHeader + 1);
-  for (RwInt32 i = 0; i < pHeader->numMeshes; i++, pMesh++) {
-    if (!MaterialIsOpaque(pMesh->material))
-      return false;
-  }
-
   if (ppAtomic)
     *ppAtomic = pAtomic;
   if (ppGeometry)
@@ -143,8 +133,40 @@ bool IsOpaqueBuildingAtomic(CEntity *pEntity, RpAtomic **ppAtomic,
   return true;
 }
 
-inline float Edge(float ax, float ay, float bx, float by, float px, float py) {
-  return (bx - ax) * (py - ay) - (by - ay) * (px - ax);
+int CountOpaqueTriangles(const RpGeometry *pGeometry) {
+  const RpMeshHeader *pHeader = pGeometry->mesh;
+  if (pHeader->flags & rpMESHHEADERUNINDEXED)
+    return 0;
+  const RwPrimitiveType primType = RpMeshHeaderGetPrimType(pHeader);
+  if (primType != rwPRIMTYPETRILIST && primType != rwPRIMTYPETRISTRIP &&
+      primType != rwPRIMTYPETRIFAN)
+    return 0;
+  const RpMesh *pMesh = (const RpMesh *)(pHeader + 1);
+  int triangles = 0;
+  for (int i = 0; i < pHeader->numMeshes; i++, pMesh++) {
+    if (!MaterialIsOpaque(pMesh->material) || pMesh->indices == nullptr ||
+        pMesh->numIndices < 3)
+      continue;
+    if (primType == rwPRIMTYPETRILIST) {
+      triangles += (int)(pMesh->numIndices / 3);
+    } else {
+      triangles += (int)(pMesh->numIndices - 2);
+    }
+  }
+  return triangles;
+}
+
+bool GeometryHasOpaquePreLit(const RpGeometry *pGeometry) {
+  if (!(pGeometry->flags & rpGEOMETRYPRELIT))
+    return true;
+  const RwRGBA *pPreLit = pGeometry->preLitLum;
+  if (pPreLit == nullptr)
+    return false;
+  for (RwInt32 i = 0; i < pGeometry->numVertices; i++) {
+    if (pPreLit[i].alpha != 255)
+      return false;
+  }
+  return true;
 }
 
 void RasterizeTriangle(const ViewPoint &va, const ViewPoint &vb,
@@ -213,63 +235,71 @@ void RasterizeTriangle(const ViewPoint &va, const ViewPoint &vb,
   }
   g_cellBudget -= cells;
 
+  // Linear edge functions e0 = edge(A,B,P), e1 = edge(B,C,P),
+  // e2 = edge(C,A,P); inside has all three < 0. The affine depth numerator is
+  // za*e1 + zb*e2 + zc*e0 over area.
+  const float a0 = -(vby - vay), b0 = ub - ua,
+              c0 = (vby - vay) * ua - (ub - ua) * vay;
+  const float a1 = -(vcy - vby), b1 = uc - ub,
+              c1 = (vcy - vby) * ub - (uc - ub) * vby;
+  const float a2 = -(vay - vcy), b2 = ua - uc,
+              c2 = (vay - vcy) * uc - (ua - uc) * vcy;
+  const float pa0 = a0 > 0.0f ? a0 : 0.0f;
+  const float pb0 = b0 > 0.0f ? b0 : 0.0f;
+  const float pa1 = a1 > 0.0f ? a1 : 0.0f;
+  const float pb1 = b1 > 0.0f ? b1 : 0.0f;
+  const float pa2 = a2 > 0.0f ? a2 : 0.0f;
+  const float pb2 = b2 > 0.0f ? b2 : 0.0f;
+
+  float e0 = a0 * x0 + b0 * y0 + c0;
+  float e1 = a1 * x0 + b1 * y0 + c1;
+  float e2 = a2 * x0 + b2 * y0 + c2;
   const float invArea = 1.0f / area;
-  for (int cy = y0; cy <= y1; cy++) {
-    for (int cx = x0; cx <= x1; cx++) {
-      const float px0 = (float)cx, px1 = (float)(cx + 1);
-      const float py0 = (float)cy, py1 = (float)(cy + 1);
-      const float e00 = Edge(ua, vay, ub, vby, px0, py0);
-      const float e10 = Edge(ub, vby, uc, vcy, px0, py0);
-      const float e20 = Edge(uc, vcy, ua, vay, px0, py0);
-      if (e00 >= 0.0f || e10 >= 0.0f || e20 >= 0.0f)
-        continue;
-      const float e01 = Edge(ua, vay, ub, vby, px1, py0);
-      const float e11 = Edge(ub, vby, uc, vcy, px1, py0);
-      const float e21 = Edge(uc, vcy, ua, vay, px1, py0);
-      if (e01 >= 0.0f || e11 >= 0.0f || e21 >= 0.0f)
-        continue;
-      const float e02 = Edge(ua, vay, ub, vby, px0, py1);
-      const float e12 = Edge(ub, vby, uc, vcy, px0, py1);
-      const float e22 = Edge(uc, vcy, ua, vay, px0, py1);
-      if (e02 >= 0.0f || e12 >= 0.0f || e22 >= 0.0f)
-        continue;
-      const float e03 = Edge(ua, vay, ub, vby, px1, py1);
-      const float e13 = Edge(ub, vby, uc, vcy, px1, py1);
-      const float e23 = Edge(uc, vcy, ua, vay, px1, py1);
-      if (e03 >= 0.0f || e13 >= 0.0f || e23 >= 0.0f)
-        continue;
+  float z = (va.z * e1 + vb.z * e2 + vc.z * e0) * invArea;
+  const float dzdx = (va.z * a1 + vb.z * a2 + vc.z * a0) * invArea;
+  const float dzdy = (va.z * b1 + vb.z * b2 + vc.z * b0) * invArea;
+  const float dzdxPos = dzdx > 0.0f ? dzdx : 0.0f;
+  const float dzdyPos = dzdy > 0.0f ? dzdy : 0.0f;
 
-      const float a0 = e10 * invArea;
-      const float b0 = e20 * invArea;
-      const float c0 = e00 * invArea;
-      const float z00 = a0 * va.z + b0 * vb.z + c0 * vc.z;
-      const float z10 = (e11 * invArea) * va.z + (e21 * invArea) * vb.z +
-                        (e01 * invArea) * vc.z;
-      const float z01 = (e12 * invArea) * va.z + (e22 * invArea) * vb.z +
-                        (e02 * invArea) * vc.z;
-      const float z11 = (e13 * invArea) * va.z + (e23 * invArea) * vb.z +
-                        (e03 * invArea) * vc.z;
-      float depth = z00;
-      if (z10 > depth)
-        depth = z10;
-      if (z01 > depth)
-        depth = z01;
-      if (z11 > depth)
-        depth = z11;
-
-      float &cell = g_depth[cy * kCellW + cx];
-      if (depth < cell)
-        cell = depth;
+  for (int y = y0; y <= y1; y++) {
+    float row0 = e0, row1 = e1, row2 = e2;
+    float rowZ = z;
+    for (int x = x0; x <= x1; x++) {
+      if (row0 + pa0 + pb0 < 0.0f && row1 + pa1 + pb1 < 0.0f &&
+          row2 + pa2 + pb2 < 0.0f) {
+        const float cellDepth = rowZ + dzdxPos + dzdyPos;
+        float &cell = g_depth[y * kCellW + x];
+        if (cellDepth < cell)
+          cell = cellDepth;
+      }
+      row0 += a0;
+      row1 += a1;
+      row2 += a2;
+      rowZ += dzdx;
     }
+    e0 += b0;
+    e1 += b1;
+    e2 += b2;
+    z += dzdy;
   }
 }
 
-void RasterizeOccluder(RpAtomic *pAtomic, RpGeometry *pGeometry) {
-  if (pGeometry->numVertices > kMaxViewVerts)
-    return;
+bool RasterizeOccluder(RpAtomic *pAtomic, RpGeometry *pGeometry,
+                       int *pRasterizedTriangles) {
+  if (pGeometry->numVertices > kMaxViewVerts ||
+      !GeometryHasOpaquePreLit(pGeometry))
+    return false;
   const RwMatrix *ltm = RwFrameGetLTM(RpAtomicGetFrame(pAtomic));
   if (ltm == nullptr)
-    return;
+    return false;
+
+  const RpMeshHeader *pHeader = pGeometry->mesh;
+  if (pHeader->flags & rpMESHHEADERUNINDEXED)
+    return false;
+  const RwPrimitiveType primType = RpMeshHeaderGetPrimType(pHeader);
+  if (primType != rwPRIMTYPETRILIST && primType != rwPRIMTYPETRISTRIP &&
+      primType != rwPRIMTYPETRIFAN)
+    return false;
 
   const RwV3d *pVerts = pGeometry->morphTarget[0].verts;
   const int numVerts = pGeometry->numVertices;
@@ -279,16 +309,11 @@ void RasterizeOccluder(RpAtomic *pAtomic, RpGeometry *pGeometry) {
     g_viewVerts[i] = ToView(CVector(world.x, world.y, world.z));
   }
 
-  const RpMeshHeader *pHeader = pGeometry->mesh;
-  if (pHeader->flags & rpMESHHEADERUNINDEXED)
-    return;
-  const RwPrimitiveType primType = RpMeshHeaderGetPrimType(pHeader);
-  if (primType != rwPRIMTYPETRILIST && primType != rwPRIMTYPETRISTRIP &&
-      primType != rwPRIMTYPETRIFAN)
-    return;
-
   const RpMesh *pMesh = (const RpMesh *)(pHeader + 1);
+  int triangles = 0;
   for (int m = 0; m < pHeader->numMeshes && g_cellBudget > 0; m++, pMesh++) {
+    if (!MaterialIsOpaque(pMesh->material))
+      continue;
     const RxVertexIndex *pIndices = pMesh->indices;
     const RwUInt32 numIndices = pMesh->numIndices;
     if (pIndices == nullptr || numIndices < 3)
@@ -302,6 +327,7 @@ void RasterizeOccluder(RpAtomic *pAtomic, RpGeometry *pGeometry) {
             c >= (RwUInt32)numVerts)
           continue;
         RasterizeTriangle(g_viewVerts[a], g_viewVerts[b], g_viewVerts[c]);
+        triangles++;
       }
     } else if (primType == rwPRIMTYPETRISTRIP) {
       for (RwUInt32 i = 0; i + 2 < numIndices && g_cellBudget > 0; i++) {
@@ -315,6 +341,7 @@ void RasterizeOccluder(RpAtomic *pAtomic, RpGeometry *pGeometry) {
             c >= (RwUInt32)numVerts)
           continue;
         RasterizeTriangle(g_viewVerts[a], g_viewVerts[b], g_viewVerts[c]);
+        triangles++;
       }
     } else {
       for (RwUInt32 i = 1; i + 1 < numIndices && g_cellBudget > 0; i++) {
@@ -323,9 +350,54 @@ void RasterizeOccluder(RpAtomic *pAtomic, RpGeometry *pGeometry) {
             c >= (RwUInt32)numVerts)
           continue;
         RasterizeTriangle(g_viewVerts[a], g_viewVerts[b], g_viewVerts[c]);
+        triangles++;
       }
     }
   }
+  if (pRasterizedTriangles)
+    *pRasterizedTriangles = triangles;
+  return true;
+}
+
+void BuildQuadTree() {
+  for (int level = 1; level <= 6; level++) {
+    const int stride = kCellW >> level;
+    const int childStride = stride * 2;
+    const float *prev = level == 1 ? g_depth : g_quad[level - 1];
+    for (int y = 0; y < stride; y++) {
+      for (int x = 0; x < stride; x++) {
+        const int x0 = x * 2, y0 = y * 2;
+        const float a = prev[y0 * childStride + x0];
+        const float b = prev[y0 * childStride + x0 + 1];
+        const float c = prev[(y0 + 1) * childStride + x0];
+        const float d = prev[(y0 + 1) * childStride + x0 + 1];
+        g_quad[level][y * stride + x] =
+            (a > b ? (a > c ? (a > d ? a : d) : (c > d ? c : d))
+                   : (b > c ? (b > d ? b : d) : (c > d ? c : d)));
+      }
+    }
+  }
+}
+
+bool QuadRectLess(int level, int qx, int qy, int x0, int y0, int x1, int y1,
+                  float limit) {
+  const int size = 1 << level;
+  const int bx0 = qx * size, by0 = qy * size;
+  const int bx1 = bx0 + size - 1, by1 = by0 + size - 1;
+  if (bx1 < x0 || by1 < y0 || bx0 > x1 || by0 > y1)
+    return true;
+  if (x0 <= bx0 && bx1 <= x1 && y0 <= by0 && by1 <= y1) {
+    if (level == 0)
+      return g_depth[by0 * kCellW + bx0] < limit;
+    const int stride = kCellW >> level;
+    return g_quad[level][qy * stride + qx] < limit;
+  }
+  if (level == 0)
+    return g_depth[by0 * kCellW + bx0] < limit;
+  return QuadRectLess(level - 1, qx * 2, qy * 2, x0, y0, x1, y1, limit) &&
+         QuadRectLess(level - 1, qx * 2 + 1, qy * 2, x0, y0, x1, y1, limit) &&
+         QuadRectLess(level - 1, qx * 2, qy * 2 + 1, x0, y0, x1, y1, limit) &&
+         QuadRectLess(level - 1, qx * 2 + 1, qy * 2 + 1, x0, y0, x1, y1, limit);
 }
 
 bool IsSelectedOccluder(const CEntity *pEntity) {
@@ -365,7 +437,7 @@ void CVisibilityOcclusion::Build(CEntity **visibleEntities, int numEntities,
     CEntity *pEntity = visibleEntities[i];
     RpAtomic *pAtomic = nullptr;
     RpGeometry *pGeometry = nullptr;
-    if (!IsOpaqueBuildingAtomic(pEntity, &pAtomic, &pGeometry))
+    if (!IsBuildingAtomicForCull(pEntity, true, &pAtomic, &pGeometry))
       continue;
     const CBoundingBox &box =
         CModelInfo::GetBoundingBox(pEntity->GetModelIndex());
@@ -376,45 +448,45 @@ void CVisibilityOcclusion::Build(CEntity **visibleEntities, int numEntities,
     const float distSq = dx * dx + dy * dy + dz * dz;
     if (distSq > 110.0f * 110.0f && radius < 30.0f)
       continue;
-    const float score = radius / sqrtf(distSq + 1.0f);
     if (numCandidates < 1024) {
       candidates[numCandidates].pEntity = pEntity;
       candidates[numCandidates].pAtomic = pAtomic;
       candidates[numCandidates].pGeometry = pGeometry;
-      candidates[numCandidates].score = score;
+      candidates[numCandidates].score = radius / sqrtf(distSq + 1.0f);
       numCandidates++;
     }
   }
 
-  // Simple insertion sort of the candidates by potential screen coverage
-  // (radius / distance); the list is small (usually 100-300 buildings).
-  for (int i = 1; i < numCandidates; i++) {
-    OccluderCandidate c = candidates[i];
-    int j = i - 1;
-    while (j >= 0 && candidates[j].score < c.score) {
-      candidates[j + 1] = candidates[j];
-      j--;
-    }
-    candidates[j + 1] = c;
-  }
+  std::sort(candidates, candidates + numCandidates,
+            [](const OccluderCandidate &a, const OccluderCandidate &b) {
+              return a.score > b.score;
+            });
 
   g_cellBudget = kMaxOccluderCells;
-  int triangles = 0;
+  int trianglesBudgeted = 0;
+  int trianglesRasterized = 0;
   for (int i = 0; i < numCandidates && g_numOccluders < kMaxOccluderEntities;
        i++) {
     OccluderCandidate &c = candidates[i];
     if (g_cellBudget <= 0)
       break;
-    const int numTris = c.pGeometry->numTriangles;
-    if (numTris <= 0 || triangles + numTris > kMaxOccluderTriangles)
+    const int numTris = CountOpaqueTriangles(c.pGeometry);
+    if (numTris <= 0 || trianglesBudgeted + numTris > kMaxOccluderTriangles)
+      continue;
+    int rasterized = 0;
+    if (!RasterizeOccluder(c.pAtomic, c.pGeometry, &rasterized))
       continue;
     g_occluders[g_numOccluders++] = c.pEntity;
-    triangles += numTris;
-    RasterizeOccluder(c.pAtomic, c.pGeometry);
+    trianglesBudgeted += numTris;
+    trianglesRasterized += rasterized;
   }
 
+  if (g_cellBudget < kMaxOccluderCells)
+    BuildQuadTree();
+  else
+    memset(g_quad, 0x7F, sizeof(g_quad));
   g_built = true;
-  PerfMonitorAddVisibilityOccluders(g_numOccluders, triangles);
+  PerfMonitorAddVisibilityOccluders(g_numOccluders, trianglesRasterized);
 }
 
 bool CVisibilityOcclusion::CullEntity(CEntity *pEntity) {
@@ -422,7 +494,7 @@ bool CVisibilityOcclusion::CullEntity(CEntity *pEntity) {
     return false;
   RpAtomic *pAtomic = nullptr;
   RpGeometry *pGeometry = nullptr;
-  if (!IsOpaqueBuildingAtomic(pEntity, &pAtomic, &pGeometry))
+  if (!IsBuildingAtomicForCull(pEntity, false, &pAtomic, &pGeometry))
     return false;
   PerfMonitorCountVisibilityTestedEntity();
 
@@ -481,13 +553,8 @@ bool CVisibilityOcclusion::CullEntity(CEntity *pEntity) {
   if (limit <= 0.0f)
     return false;
 
-  for (int y = y0; y <= y1; y++) {
-    const float *row = &g_depth[y * kCellW];
-    for (int x = x0; x <= x1; x++) {
-      if (!(row[x] < limit))
-        return false;
-    }
-  }
+  if (!QuadRectLess(6, 0, 0, x0, y0, x1, y1, limit))
+    return false;
   PerfMonitorCountVisibilityCulledEntity();
   return true;
 }

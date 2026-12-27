@@ -1165,8 +1165,10 @@ void CRenderer::RenderEverythingBarRoads() {
       bVisCulled = CVisibilityOcclusion::CullEntity(pEntity);
       PerfMonitorEndScenePart(PERF_SCENE_PART_VIS_TEST);
     }
-    if (bVisCulled)
+    if (bVisCulled) {
+      pEntity->UpdateStreamingUsage();
       continue;
+    }
 
     RwUInt32 alphaRef = 0; // the driver writes a RwUInt32
     RwRenderStateGet(rwRENDERSTATEALPHATESTFUNCTIONREF, &alphaRef);

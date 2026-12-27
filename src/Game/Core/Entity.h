@@ -240,6 +240,7 @@ public:
   bool GetIsTouching(CEntity *pEntity) const;
   bool GetIsTouching(const CVector &centre, float radius) const;
   bool GetIsOnScreen();
+  void UpdateStreamingUsage();
   bool GetIsBoundingBoxOnScreen();
   bool IsEntityOccluded();
   // ahead of IsInCurrentArea, where libGTASA's DWARF declares it after SetLod
