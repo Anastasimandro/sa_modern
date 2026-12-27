@@ -216,6 +216,15 @@ if (samples.some((s) => s.draw.occluded_entities !== undefined)) {
   );
 }
 
+if (samples.some((s) => s.draw.vis_tested !== undefined)) {
+  console.log(
+    `visibility/frame: occluders=${fmt(wmean((s) => s.draw.vis_occluders))} ` +
+      `triangles=${fmt(wmean((s) => s.draw.vis_triangles), 0)} ` +
+      `tested=${fmt(wmean((s) => s.draw.vis_tested))} ` +
+      `culled=${fmt(wmean((s) => s.draw.vis_culled))}`
+  );
+}
+
 const first = samples[0];
 const last = samples[samples.length - 1];
 console.log(

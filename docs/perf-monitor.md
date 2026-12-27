@@ -73,13 +73,21 @@ $env:GTASA_PERF_DEEP = "1"         # deep diagnostics (optional, slower)
   (`proc_streaming`, `proc_scripts`, `proc_population`, `proc_world`,
   `proc_camera`, `proc_shadow_vol`, `proc_fx`, `proc_water_pre`, `proc_pad`,
   `proc_pickups`, `proc_carctrl`), real-time shadows (`rt_shadow_cam`,
-  `rt_shadow_post`) and prerender steps (`pre_peds`, `pre_rt_shadow`).
+  `rt_shadow_post`), prerender steps (`pre_peds`, `pre_rt_shadow`) and
+  conservative visibility occlusion (`vis_build` for the 64x64 software depth
+  grid, `vis_test` for per-entity occlusion tests).
 - Context: resolution, render scale, renderer name on Windows, game state,
   menu/cutscene/area flags, player and camera positions, game clock
   (`clock` with `h`/`m`), weather type/rain/fog, working set and private memory
   (Windows/Linux). `draw.occluded_entities` counts entities rejected by
   `CEntity::IsEntityOccluded` (the manual occluder system), separately from
-  `culled_entities` (the box frustum test in `GetIsOnScreen`).
+  `culled_entities` (the box frustum test in `GetIsOnScreen`). Newer runs also
+  report the conservative software visibility pass: `vis_occluders` (building
+  entities rasterized into the 64x64 depth grid), `vis_triangles` (their
+  opaque triangles), `vis_tested` (building entities tested against it) and
+  `vis_culled` (entities skipped because every covered cell was strictly
+  behind a nearer occluder). `GTASA_VIS_OCCLUSION=0` disables the pass for
+  A/B runs.
 - Deep diagnostics (`deep.building`, per-frame averages): building atomics
   entered, atomics with every mesh culled, meshes drawn, translucent meshes,
   unique textures, unique effective state buckets (texture + material colour +
