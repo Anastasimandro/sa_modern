@@ -1206,8 +1206,26 @@ void CRenderer::RenderEverythingBarRoads() {
   Scene.camera->zShift += gfLodZShift;
   RwCameraBeginUpdate(Scene.camera);
 
-  for (int32 i = 0; i < ms_nNoOfVisibleLods; i++)
-    RenderOneNonRoad(ms_aVisibleLodPtrs[i]);
+  for (int32 i = 0; i < ms_nNoOfVisibleLods; i++) {
+    CEntity *pEntity = ms_aVisibleLodPtrs[i];
+    if (CBuildingBatch::IsEnabled() && CBuildingBatch::WantsEntity(pEntity)) {
+      int queueResult = CBuildingBatch::QueueEntity(pEntity);
+      if (queueResult == CBuildingBatch::QUEUE_FULL) {
+        pEntity->UpdateStreamingUsage();
+        continue;
+      }
+      if (queueResult == CBuildingBatch::QUEUE_PARTIAL) {
+        RenderOneNonRoad(pEntity);
+        CBuildingBatch::EndEntity();
+        continue;
+      }
+    }
+    RenderOneNonRoad(pEntity);
+  }
+
+  PerfMonitorBeginScenePart(PERF_SCENE_PART_BATCH_DRAW);
+  CBuildingBatch::Flush();
+  PerfMonitorEndScenePart(PERF_SCENE_PART_BATCH_DRAW);
 
   RwCameraEndUpdate(Scene.camera);
   Scene.camera->zShift = oldZShift;

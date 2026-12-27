@@ -6,11 +6,14 @@
 #include "../../RenderWare/driver/d3d9/d3d9rendst.h"
 
 extern "C" void _rwD3D9AtomicDefaultLightingCallback(void *object);
+#include "../Control/tag.h"
 #include "../Core/Entity.h"
+#include "../Core/ModelIds.h"
 #include "../Core/PerfMonitor.h"
 #include "../ModelInfo/AtomicModelInfo.h"
 #include "../ModelInfo/BaseModelInfo.h"
 #include "../ModelInfo/ModelInfo.h"
+#include "../Objects/Object.h"
 #include "../Pipes/BuildingLightingPS2.h"
 #include "../Pipes/MBR/CustomBuildingDNPipeline.h"
 #include "../Pipes/MBR/CustomBuildingPipeline.h"
@@ -524,12 +527,12 @@ AtomicCache *GetAtomicCache(RpAtomic *atomic, RpGeometry *geometry,
       return nullptr;
     }
     BuildWorldVerts(ac, geometry, ltm);
-    memcpy(&ac->matrix, ltm, 4 * sizeof(RwV3d));
+    ac->matrix = *ltm;
     ac->prelitEpoch = curEpoch;
     ac->version++;
   } else if (matrixChanged) {
     BuildWorldVerts(ac, geometry, ltm);
-    memcpy(&ac->matrix, ltm, 4 * sizeof(RwV3d));
+    ac->matrix = *ltm;
     ac->prelitEpoch = curEpoch;
     ac->version++;
   } else if (ac->prelitEpoch != curEpoch) {
@@ -545,6 +548,7 @@ AtomicCache *GetAtomicCache(RpAtomic *atomic, RpGeometry *geometry,
 }
 
 void *GetVertexDeclaration(uint32 flags, uint32 numTexCoords) {
+  flags &= rpGEOMETRYNORMALS | rpGEOMETRYPRELIT;
   for (int i = 0; i < g_numDecls; i++) {
     if (g_decls[i].flags == flags && g_decls[i].numTexCoords == numTexCoords)
       return g_decls[i].decl;
@@ -803,10 +807,27 @@ bool CBuildingBatch::IsEnabled() {
 }
 
 bool CBuildingBatch::WantsEntity(const CEntity *pEntity) {
-  if (pEntity == nullptr || !pEntity->GetIsTypeBuilding())
+  if (pEntity == nullptr)
+    return false;
+  if (!(pEntity->GetIsTypeBuilding() || pEntity->GetIsTypeDummy() ||
+        pEntity->GetIsTypeObject()))
     return false;
   if (pEntity->m_nFlags.bHasRoadsignText || pEntity->m_nFlags.bLightObject ||
       !pEntity->m_nFlags.bBackfaceCulled || pEntity->m_nFlags.bDistanceFade)
+    return false;
+  if (pEntity->GetIsTypeObject()) {
+    const CObject *pObject = (const CObject *)pEntity;
+    if (pObject->m_nObjectFlags.bDoPreRenderButDontRender ||
+        pObject->m_nObjectFlags.bParentIsACar ||
+        pObject->m_nObjectFlags.bIsPickUp || pObject->m_nObjectFlags.bFadeOut ||
+        pObject->m_nParentModelIndex != -1 ||
+        pObject->m_nPhysicalFlags.bRenderScorched)
+      return false;
+  }
+  if (CTagManager::IsTag(pEntity))
+    return false;
+  const int32 modelIndex = pEntity->GetModelIndex();
+  if (modelIndex == MI_JELLYFISH || modelIndex == MI_JELLYFISH01)
     return false;
   return true;
 }
