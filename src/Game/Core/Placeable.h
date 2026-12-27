@@ -45,6 +45,7 @@ public:
   void UpdateRwMatrix(RwMatrix *pMatrix) const;
 };
 
+void GetHeadingSinCos(float heading, float *s, float *c);
 RwV3d TransformPoint(const CSimpleTransform &t, const RwV3d &v);
 void TransformPoint(RwV3d &result, const CSimpleTransform &t, const RwV3d &v);
 void TransformPoints(RwV3d *pResult, int32 num, const CSimpleTransform &t,

@@ -128,6 +128,8 @@ class Toolchain:
     def command(self, source, target, options):
         line = [self.tools["cl"], "/nologo", "/c", "/O2", "/MT", "/Z7", "/EHsc", "/Gy", "/GF", "/fp:precise",
                 options.warning_level if options.warnings else "/w", "/TP" if options.cpp else "/TC"]
+        if self.arch == "x64":
+            line.append("/GL")
         if options.unsigned_char:
             line.append("/J")
         line += [f"/D{define}" for define in options.defines]
@@ -323,6 +325,8 @@ def build(args):
     flags = ["/NOLOGO", f"/MACHINE:{'X64' if arch == 'x64' else 'X86'}", "/SUBSYSTEM:WINDOWS", "/INCREMENTAL:NO",
              "/OPT:REF", "/OPT:ICF", "/DYNAMICBASE", "/NXCOMPAT", "/DEBUG:FULL", f"/PDB:{exe[:-4]}.pdb",
              f"/MAP:{exe[:-4]}.map", f"/OUT:{exe}", "/IGNORE:4217", "/IGNORE:4286"]
+    if arch == "x64":
+        flags.append("/LTCG")
     if arch == "x86":
         flags += ["/SAFESEH:NO", "/LARGEADDRESSAWARE"]
     flags += [f"/LIBPATH:{folder}" for folder in folders] + [f"/DELAYLOAD:{name}" for name in delayed]

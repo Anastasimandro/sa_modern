@@ -2,8 +2,38 @@
 #include "Game.h"
 #include <rwcore.h>
 #include <stdio.h>
+#include <string.h>
 
 CMatrix gDummyMatrix(1.0f);
+
+// experimental/more-performance: simple transforms of the map's static
+// entities repeat a few headings (axis-aligned and common angles) thousands
+// of times a frame; key the trig by the exact 32-bit heading so every hit
+// returns the same bits sinf/cosf gave.
+struct HeadingSinCosEntry {
+  uint32 bits;
+  float s;
+  float c;
+  bool valid;
+};
+static HeadingSinCosEntry gHeadingSinCosCache[256];
+
+void GetHeadingSinCos(float heading, float *s, float *c) {
+  uint32 bits;
+  memcpy(&bits, &heading, sizeof(bits));
+  HeadingSinCosEntry &entry = gHeadingSinCosCache[(bits * 2654435761u) >> 24];
+  if (entry.valid && entry.bits == bits) {
+    *s = entry.s;
+    *c = entry.c;
+    return;
+  }
+  *s = CMaths::Sin(heading);
+  *c = CMaths::Cos(heading);
+  entry.bits = bits;
+  entry.s = *s;
+  entry.c = *c;
+  entry.valid = true;
+}
 
 void CMatrixLink::Insert(CMatrixLink *pLink) {
   pLink->m_pNext = m_pNext;
@@ -126,8 +156,8 @@ RwV3d TransformPoint(const CSimpleTransform &t, const RwV3d &v) {
 }
 
 void TransformPoint(RwV3d &result, const CSimpleTransform &t, const RwV3d &v) {
-  float c = CMaths::Cos(t.GetHeading());
-  float s = CMaths::Sin(t.GetHeading());
+  float c, s;
+  GetHeadingSinCos(t.GetHeading(), &s, &c);
   result.x = c * v.x - s * v.y + t.GetTranslate().x;
   result.y = s * v.x + c * v.y + t.GetTranslate().y;
   result.z = v.z + t.GetTranslate().z;
@@ -135,8 +165,8 @@ void TransformPoint(RwV3d &result, const CSimpleTransform &t, const RwV3d &v) {
 
 void TransformPoints(RwV3d *pResult, int32 num, const CSimpleTransform &t,
                      const RwV3d *pSource) {
-  float c = CMaths::Cos(t.GetHeading());
-  float s = CMaths::Sin(t.GetHeading());
+  float c, s;
+  GetHeadingSinCos(t.GetHeading(), &s, &c);
   while (num--) {
     pResult->x = c * pSource->x - s * pSource->y + t.GetTranslate().x;
     pResult->y = s * pSource->x + c * pSource->y + t.GetTranslate().y;
@@ -148,8 +178,8 @@ void TransformPoints(RwV3d *pResult, int32 num, const CSimpleTransform &t,
 
 RwV3d TransformVector(const CSimpleTransform &t, const RwV3d &v) {
   RwV3d result;
-  float c = CMaths::Cos(t.GetHeading());
-  float s = CMaths::Sin(t.GetHeading());
+  float c, s;
+  GetHeadingSinCos(t.GetHeading(), &s, &c);
   result.x = c * v.x - s * v.y;
   result.y = s * v.x + c * v.y;
   result.z = v.z;
@@ -157,8 +187,8 @@ RwV3d TransformVector(const CSimpleTransform &t, const RwV3d &v) {
 }
 
 void TransformVector(RwV3d &result, const CSimpleTransform &t, const RwV3d &v) {
-  float c = CMaths::Cos(t.GetHeading());
-  float s = CMaths::Sin(t.GetHeading());
+  float c, s;
+  GetHeadingSinCos(t.GetHeading(), &s, &c);
   result.x = c * v.x - s * v.y;
   result.y = s * v.x + c * v.y;
   result.z = v.z;
@@ -166,8 +196,8 @@ void TransformVector(RwV3d &result, const CSimpleTransform &t, const RwV3d &v) {
 
 void TransformVectors(RwV3d *pResult, int32 num, const CSimpleTransform &t,
                       const RwV3d *pSource) {
-  float c = CMaths::Cos(t.GetHeading());
-  float s = CMaths::Sin(t.GetHeading());
+  float c, s;
+  GetHeadingSinCos(t.GetHeading(), &s, &c);
   while (num--) {
     pResult->x = c * pSource->x - s * pSource->y;
     pResult->y = s * pSource->x + c * pSource->y;

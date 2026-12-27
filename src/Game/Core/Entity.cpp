@@ -956,8 +956,7 @@ static bool IsEntityBoxVisibleInCamera(const CEntity &entity,
   float headingCos = 0.0f, headingSin = 0.0f;
   float translateX = 0.0f, translateY = 0.0f, translateZ = 0.0f;
   if (!fullTransform) {
-    headingCos = CMaths::Cos(transform.GetHeading());
-    headingSin = CMaths::Sin(transform.GetHeading());
+    GetHeadingSinCos(transform.GetHeading(), &headingSin, &headingCos);
     translateX = transform.GetTranslate().x;
     translateY = transform.GetTranslate().y;
     translateZ = transform.GetTranslate().z;
