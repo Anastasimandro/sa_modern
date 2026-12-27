@@ -54,6 +54,16 @@ void _rwD3D9MeshGetNumVerticesMinIndex(const RxVertexIndex *indices,
                                        RwUInt32 *minVertex);
 void _rwD3D9SortTriListIndices(RxVertexIndex *indices, RwUInt32 numIndices);
 RwBool _rwD3D9MeshVisible(const RxD3D9InstanceData *mesh, const RwMatrix *ltm);
+typedef struct _rwD3D9MeshFrustumCache _rwD3D9MeshFrustumCache;
+struct _rwD3D9MeshFrustumCache {
+  const RwCamera *camera;
+  RwReal planeAxisDot[6][3];
+};
+void _rwD3D9BuildMeshFrustumCache(const RwMatrix *ltm,
+                                  _rwD3D9MeshFrustumCache *cache);
+RwBool _rwD3D9MeshVisibleCached(const RxD3D9InstanceData *mesh,
+                                const RwMatrix *ltm,
+                                const _rwD3D9MeshFrustumCache *cache);
 #ifdef __cplusplus
 }
 #endif

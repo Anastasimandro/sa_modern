@@ -1559,9 +1559,10 @@ CRenderer::VisibilityState CRenderer::SetupMapEntityVisibility(
     if (pEntity->GetIsOnScreen() && !pEntity->IsEntityOccluded()) {
       // #5782: fading in (FogFadeInMs), it's drawn as while its model fades in:
       // sorted, and its LOD stays
-      UpdateEntityFadeIn(pEntity);
+      const int32 fadeInAlpha = UpdateEntityFadeIn(pEntity);
       NoteFarthestDrawn(pEntity, pModelInfo); // #5781
-      bool bOpaque = IsMapEntityOpaque(pEntity, pModelInfo);
+      bool bOpaque = pModelInfo->GetAlpha() == MI_ALPHA_OPAQUE &&
+                     fadeInAlpha == MI_ALPHA_OPAQUE;
       if (!bOpaque)
         pEntity->m_nFlags.bDistanceFade = true;
       else

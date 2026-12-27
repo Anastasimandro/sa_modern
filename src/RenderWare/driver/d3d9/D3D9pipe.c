@@ -353,6 +353,67 @@ RwBool _rwD3D9MeshVisible(const RxD3D9InstanceData *mesh, const RwMatrix *ltm) {
   return TRUE;
 }
 
+// experimental/more-performance: the frustum's dot with the atomic's three
+// axes is the same for every mesh in the atomic; work it out once per atomic
+// and use the same expression order as _rwD3D9MeshVisible for the rest.
+void _rwD3D9BuildMeshFrustumCache(const RwMatrix *ltm,
+                                  _rwD3D9MeshFrustumCache *cache) {
+  const RwCamera *camera = (const RwCamera *)RWSRCGLOBAL(curCamera);
+  cache->camera = camera;
+  if (camera == NULL || ltm == NULL) {
+    return;
+  }
+  const RwFrustumPlane *plane = camera->frustumPlanes;
+  for (RwInt32 i = 0; i < D3D9NUMFRUSTUMPLANES; i++, plane++) {
+    cache->planeAxisDot[i][0] =
+        fabsf(RwV3dDotProduct(&plane->plane.normal, &ltm->right));
+    cache->planeAxisDot[i][1] =
+        fabsf(RwV3dDotProduct(&plane->plane.normal, &ltm->up));
+    cache->planeAxisDot[i][2] =
+        fabsf(RwV3dDotProduct(&plane->plane.normal, &ltm->at));
+  }
+}
+
+RwBool _rwD3D9MeshVisibleCached(const RxD3D9InstanceData *mesh,
+                                const RwMatrix *ltm,
+                                const _rwD3D9MeshFrustumCache *cache) {
+  const RwCamera *camera = (const RwCamera *)RWSRCGLOBAL(curCamera);
+  RwV3d center;
+  RwV3d extents;
+  RwV3d worldCenter;
+
+  if (camera == NULL || mesh->meshSphere.radius < 0.0f) {
+    return TRUE;
+  }
+  if (ltm == NULL || cache == NULL || cache->camera != camera) {
+    return _rwD3D9MeshVisible(mesh, ltm);
+  }
+
+  center.x = (mesh->meshBBox.inf.x + mesh->meshBBox.sup.x) * 0.5f;
+  center.y = (mesh->meshBBox.inf.y + mesh->meshBBox.sup.y) * 0.5f;
+  center.z = (mesh->meshBBox.inf.z + mesh->meshBBox.sup.z) * 0.5f;
+  extents.x = (mesh->meshBBox.sup.x - mesh->meshBBox.inf.x) * 0.5f;
+  extents.y = (mesh->meshBBox.sup.y - mesh->meshBBox.inf.y) * 0.5f;
+  extents.z = (mesh->meshBBox.sup.z - mesh->meshBBox.inf.z) * 0.5f;
+  RwV3dTransformPoint(&worldCenter, &center, ltm);
+
+  const RwFrustumPlane *plane = camera->frustumPlanes;
+  for (RwInt32 i = 0; i < D3D9NUMFRUSTUMPLANES; i++, plane++) {
+    const RwReal centerDistance =
+        RwV3dDotProduct(&plane->plane.normal, &worldCenter);
+    const RwReal radius = cache->planeAxisDot[i][0] * extents.x +
+                          cache->planeAxisDot[i][1] * extents.y +
+                          cache->planeAxisDot[i][2] * extents.z;
+    if (centerDistance - plane->plane.distance > radius) {
+      if (PerfMonitorEnabled) {
+        PerfMonitorCountCulledMesh();
+      }
+      return FALSE;
+    }
+  }
+  return TRUE;
+}
+
 static RwBool
 D3D9InstanceMayHaveTranslucentTexels(const RxD3D9InstanceData *instancedData) {
   const RpMaterial *material = instancedData->material;

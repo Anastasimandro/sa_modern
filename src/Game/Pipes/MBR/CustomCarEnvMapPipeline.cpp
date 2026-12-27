@@ -915,10 +915,12 @@ void CCustomCarEnvMapPipeline::CustomPipeRenderCB(RwResEntry *repEntry,
 
   RwD3D9SetVertexDeclaration(resEntryHeader->vertexDeclaration);
 
+  _rwD3D9MeshFrustumCache meshFrustumCache;
+  _rwD3D9BuildMeshFrustumCache(ltm, &meshFrustumCache);
   numMeshes = resEntryHeader->numMeshes;
   while (numMeshes-- > 0) {
     RpMaterial *pMaterial = instancedData->material;
-    if (!_rwD3D9MeshVisible(instancedData, ltm)) {
+    if (!_rwD3D9MeshVisibleCached(instancedData, ltm, &meshFrustumCache)) {
       instancedData++;
       continue;
     }

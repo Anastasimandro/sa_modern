@@ -399,10 +399,12 @@ void CCustomBuildingDNPipeline::CustomPipeRenderCB(RwResEntry *repEntry,
 
   int drawnMeshes = 0;
   RpGeometry *geometry = RpAtomicGetGeometry(atomic);
+  _rwD3D9MeshFrustumCache meshFrustumCache;
+  _rwD3D9BuildMeshFrustumCache(ltm, &meshFrustumCache);
   numMeshes = resEntryHeader->numMeshes;
   while (numMeshes-- > 0) {
     RpMaterial *material = instancedData->material;
-    if (!_rwD3D9MeshVisible(instancedData, ltm)) {
+    if (!_rwD3D9MeshVisibleCached(instancedData, ltm, &meshFrustumCache)) {
       instancedData++;
       continue;
     }
