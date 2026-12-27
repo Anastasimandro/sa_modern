@@ -119,6 +119,8 @@ if (samples.some((s) => s.scene_parts)) {
     'rt_shadow_post',
     'proc_shadow_vol_bld',
     'proc_shadow_vol_veh',
+    'vis_build',
+    'vis_test',
   ];
   console.log('\nscene parts (ms/frame, own draws and D3D call time):');
   console.log('  part          ms/frame   draws   d3d_ms  remainder');

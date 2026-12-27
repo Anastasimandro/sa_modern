@@ -94,6 +94,8 @@ enum PerfMonitorScenePart {
   PERF_SCENE_PART_RT_SHADOW_POST,
   PERF_SCENE_PART_PROC_SHADOW_VOL_BUILDING,
   PERF_SCENE_PART_PROC_SHADOW_VOL_VEHICLE,
+  PERF_SCENE_PART_VIS_BUILD,
+  PERF_SCENE_PART_VIS_TEST,
   PERF_SCENE_PART_COUNT
 };
 
@@ -142,6 +144,9 @@ void PerfMonitorCountMaterialSet(void);
 void PerfMonitorCountCulledMesh(void);
 void PerfMonitorCountCulledEntity(void);
 void PerfMonitorCountOccludedEntity(void);
+void PerfMonitorAddVisibilityOccluders(int entities, int triangles);
+void PerfMonitorCountVisibilityTestedEntity(void);
+void PerfMonitorCountVisibilityCulledEntity(void);
 void PerfMonitorSetRenderer(const char *name);
 void PerfMonitorEvent(const char *name);
 

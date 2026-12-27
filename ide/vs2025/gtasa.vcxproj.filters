@@ -1035,6 +1035,9 @@
     <ClCompile Include="..\..\src\Game\Renderer\occlusion.cpp">
       <Filter>src\Game\Renderer</Filter>
     </ClCompile>
+    <ClCompile Include="..\..\src\Game\Renderer\VisibilityOcclusion.cpp">
+      <Filter>src\Game\Renderer</Filter>
+    </ClCompile>
     <ClCompile Include="..\..\src\Game\Renderer\PlayerSkin.cpp">
       <Filter>src\Game\Renderer</Filter>
     </ClCompile>
@@ -2267,6 +2270,9 @@
       <Filter>src\Game\Renderer</Filter>
     </ClInclude>
     <ClInclude Include="..\..\src\Game\Renderer\occlusion.h">
+      <Filter>src\Game\Renderer</Filter>
+    </ClInclude>
+    <ClInclude Include="..\..\src\Game\Renderer\VisibilityOcclusion.h">
       <Filter>src\Game\Renderer</Filter>
     </ClInclude>
     <ClInclude Include="..\..\src\Game\Renderer\PlayerSkin.h">

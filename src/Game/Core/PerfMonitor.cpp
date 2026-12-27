@@ -64,6 +64,10 @@ struct PerfCounters {
   uint64_t culledMeshes;
   uint64_t culledEntities;
   uint64_t occludedEntities;
+  uint64_t visOccluders;
+  uint64_t visOccluderTriangles;
+  uint64_t visTested;
+  uint64_t visCulled;
   uint64_t scenePartUs[PERF_SCENE_PART_COUNT];
   uint64_t scenePartDraws[PERF_SCENE_PART_COUNT];
   uint64_t scenePartD3DUs[PERF_SCENE_PART_COUNT];
@@ -358,6 +362,10 @@ void AddCounters(PerfCounters *to, const PerfCounters *from) {
   to->culledMeshes += from->culledMeshes;
   to->culledEntities += from->culledEntities;
   to->occludedEntities += from->occludedEntities;
+  to->visOccluders += from->visOccluders;
+  to->visOccluderTriangles += from->visOccluderTriangles;
+  to->visTested += from->visTested;
+  to->visCulled += from->visCulled;
   for (int i = 0; i < PERF_SCENE_PART_COUNT; i++) {
     to->scenePartUs[i] += from->scenePartUs[i];
     to->scenePartDraws[i] += from->scenePartDraws[i];
@@ -536,7 +544,9 @@ static const char *kScenePartNames[PERF_SCENE_PART_COUNT] = {
     "rt_shadow_cam",
     "rt_shadow_post",
     "proc_shadow_vol_bld",
-    "proc_shadow_vol_veh"};
+    "proc_shadow_vol_veh",
+    "vis_build",
+    "vis_test"};
 static const char *kD3DCallNames[PERF_D3D_COUNT] = {
     "draw_indexed", "draw",        "draw_up",   "texture",
     "render_state", "tex_stage",   "sampler",   "stream",
@@ -649,12 +659,17 @@ void WriteCountersJson(FILE *file, const PerfCounters *c, int frames) {
   fprintf(file,
           "{\"draw_calls\":%.2f,\"primitives\":%.2f,\"vertices\":%.2f,"
           "\"indices\":%.2f,\"up_draws\":%.2f,\"culled_meshes\":%.2f,"
-          "\"culled_entities\":%.2f,\"occluded_entities\":%.2f}",
+          "\"culled_entities\":%.2f,\"occluded_entities\":%.2f,"
+          "\"vis_occluders\":%.2f,\"vis_triangles\":%.2f,"
+          "\"vis_tested\":%.2f,\"vis_culled\":%.2f}",
           AvgCount(c->drawCalls, frames), AvgCount(c->primitives, frames),
           AvgCount(c->vertices, frames), AvgCount(c->indices, frames),
           AvgCount(c->upDraws, frames), AvgCount(c->culledMeshes, frames),
           AvgCount(c->culledEntities, frames),
-          AvgCount(c->occludedEntities, frames));
+          AvgCount(c->occludedEntities, frames),
+          AvgCount(c->visOccluders, frames),
+          AvgCount(c->visOccluderTriangles, frames),
+          AvgCount(c->visTested, frames), AvgCount(c->visCulled, frames));
 }
 
 void WriteStateJson(FILE *file, const PerfCounters *c, int frames) {
@@ -1503,6 +1518,25 @@ void PerfMonitorCountCulledEntity(void) {
 void PerfMonitorCountOccludedEntity(void) {
   if (PerfMonitorEnabled) {
     gCurrentFrame.counters.occludedEntities++;
+  }
+}
+
+void PerfMonitorAddVisibilityOccluders(int entities, int triangles) {
+  if (PerfMonitorEnabled) {
+    gCurrentFrame.counters.visOccluders += (uint64_t)entities;
+    gCurrentFrame.counters.visOccluderTriangles += (uint64_t)triangles;
+  }
+}
+
+void PerfMonitorCountVisibilityTestedEntity(void) {
+  if (PerfMonitorEnabled) {
+    gCurrentFrame.counters.visTested++;
+  }
+}
+
+void PerfMonitorCountVisibilityCulledEntity(void) {
+  if (PerfMonitorEnabled) {
+    gCurrentFrame.counters.visCulled++;
   }
 }
 

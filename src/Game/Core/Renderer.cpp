@@ -17,6 +17,7 @@
 #include "../Renderer/PostEffects.h"
 #include "../Renderer/Shadows.h"
 #include "../Renderer/Streaming.h"
+#include "../Renderer/VisibilityOcclusion.h"
 #include "../Renderer/glass.h"
 #include "../Renderer/occlusion.h"
 #include "../Renderer/pointlights.h"
@@ -1103,6 +1104,11 @@ void CRenderer::RenderEverythingBarRoads() {
   if (CGame::currArea == AREA_MAIN_MAP && !GetPS2Visuals())
     RwRenderStateSet(rwRENDERSTATEALPHATESTFUNCTIONREF, (void *)140);
 
+  PerfMonitorBeginScenePart(PERF_SCENE_PART_VIS_BUILD);
+  CVisibilityOcclusion::Build(ms_aVisibleEntityPtrs, ms_nNoOfVisibleEntities,
+                              !CMirrors::bRenderingReflection);
+  PerfMonitorEndScenePart(PERF_SCENE_PART_VIS_BUILD);
+
   for (int32 i = 0; i < ms_nNoOfVisibleEntities; i++) {
     CEntity *pEntity = ms_aVisibleEntityPtrs[i];
     if (pEntity->GetIsTypeBuilding() &&
@@ -1153,6 +1159,15 @@ void CRenderer::RenderEverythingBarRoads() {
 
     // #5749: an entity with translucent texels draws its opaque ones here, the
     // rest in RenderAlphaEdges
+    bool bVisCulled = false;
+    if (CVisibilityOcclusion::IsEnabled()) {
+      PerfMonitorBeginScenePart(PERF_SCENE_PART_VIS_TEST);
+      bVisCulled = CVisibilityOcclusion::CullEntity(pEntity);
+      PerfMonitorEndScenePart(PERF_SCENE_PART_VIS_TEST);
+    }
+    if (bVisCulled)
+      continue;
+
     RwUInt32 alphaRef = 0; // the driver writes a RwUInt32
     RwRenderStateGet(rwRENDERSTATEALPHATESTFUNCTIONREF, &alphaRef);
     if (RenderOpaqueTexelsFirst(

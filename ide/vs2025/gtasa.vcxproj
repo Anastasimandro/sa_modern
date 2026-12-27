@@ -485,6 +485,7 @@
     <ClCompile Include="..\..\src\Game\Renderer\mblur.cpp" />
     <ClCompile Include="..\..\src\Game\Renderer\MissingAssets.cpp" />
     <ClCompile Include="..\..\src\Game\Renderer\occlusion.cpp" />
+    <ClCompile Include="..\..\src\Game\Renderer\VisibilityOcclusion.cpp" />
     <ClCompile Include="..\..\src\Game\Renderer\PlayerSkin.cpp" />
     <ClCompile Include="..\..\src\Game\Renderer\PointLights.cpp" />
     <ClCompile Include="..\..\src\Game\Renderer\PostEffects.cpp">
@@ -913,6 +914,7 @@
     <ClInclude Include="..\..\src\Game\Renderer\Lines.h" />
     <ClInclude Include="..\..\src\Game\Renderer\mblur.h" />
     <ClInclude Include="..\..\src\Game\Renderer\occlusion.h" />
+    <ClInclude Include="..\..\src\Game\Renderer\VisibilityOcclusion.h" />
     <ClInclude Include="..\..\src\Game\Renderer\PlayerSkin.h" />
     <ClInclude Include="..\..\src\Game\Renderer\pointlights.h" />
     <ClInclude Include="..\..\src\Game\Renderer\PostEffects.h" />
