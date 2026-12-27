@@ -1032,6 +1032,9 @@
     <ClCompile Include="..\..\src\Game\Renderer\mblur.cpp">
       <Filter>src\Game\Renderer</Filter>
     </ClCompile>
+    <ClCompile Include="..\..\src\Game\Renderer\BuildingBatch.cpp">
+      <Filter>src\Game\Renderer</Filter>
+    </ClCompile>
     <ClCompile Include="..\..\src\Game\Renderer\occlusion.cpp">
       <Filter>src\Game\Renderer</Filter>
     </ClCompile>
@@ -2267,6 +2270,9 @@
       <Filter>src\Game\Renderer</Filter>
     </ClInclude>
     <ClInclude Include="..\..\src\Game\Renderer\mblur.h">
+      <Filter>src\Game\Renderer</Filter>
+    </ClInclude>
+    <ClInclude Include="..\..\src\Game\Renderer\BuildingBatch.h">
       <Filter>src\Game\Renderer</Filter>
     </ClInclude>
     <ClInclude Include="..\..\src\Game\Renderer\occlusion.h">

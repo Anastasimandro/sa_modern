@@ -484,6 +484,7 @@
     <ClCompile Include="..\..\src\Game\Renderer\Lines.cpp" />
     <ClCompile Include="..\..\src\Game\Renderer\mblur.cpp" />
     <ClCompile Include="..\..\src\Game\Renderer\MissingAssets.cpp" />
+    <ClCompile Include="..\..\src\Game\Renderer\BuildingBatch.cpp" />
     <ClCompile Include="..\..\src\Game\Renderer\occlusion.cpp" />
     <ClCompile Include="..\..\src\Game\Renderer\VisibilityOcclusion.cpp" />
     <ClCompile Include="..\..\src\Game\Renderer\PlayerSkin.cpp" />
@@ -913,6 +914,7 @@
     <ClInclude Include="..\..\src\Game\Renderer\HierarchyIds.h" />
     <ClInclude Include="..\..\src\Game\Renderer\Lines.h" />
     <ClInclude Include="..\..\src\Game\Renderer\mblur.h" />
+    <ClInclude Include="..\..\src\Game\Renderer\BuildingBatch.h" />
     <ClInclude Include="..\..\src\Game\Renderer\occlusion.h" />
     <ClInclude Include="..\..\src\Game\Renderer\VisibilityOcclusion.h" />
     <ClInclude Include="..\..\src\Game\Renderer\PlayerSkin.h" />

@@ -68,6 +68,10 @@ struct PerfCounters {
   uint64_t visOccluderTriangles;
   uint64_t visTested;
   uint64_t visCulled;
+  uint64_t batchMeshes;
+  uint64_t batchDraws;
+  uint64_t batchRebuilt;
+  uint64_t batchBytes;
   uint64_t scenePartUs[PERF_SCENE_PART_COUNT];
   uint64_t scenePartDraws[PERF_SCENE_PART_COUNT];
   uint64_t scenePartD3DUs[PERF_SCENE_PART_COUNT];
@@ -366,6 +370,10 @@ void AddCounters(PerfCounters *to, const PerfCounters *from) {
   to->visOccluderTriangles += from->visOccluderTriangles;
   to->visTested += from->visTested;
   to->visCulled += from->visCulled;
+  to->batchMeshes += from->batchMeshes;
+  to->batchDraws += from->batchDraws;
+  to->batchRebuilt += from->batchRebuilt;
+  to->batchBytes += from->batchBytes;
   for (int i = 0; i < PERF_SCENE_PART_COUNT; i++) {
     to->scenePartUs[i] += from->scenePartUs[i];
     to->scenePartDraws[i] += from->scenePartDraws[i];
@@ -546,7 +554,8 @@ static const char *kScenePartNames[PERF_SCENE_PART_COUNT] = {
     "proc_shadow_vol_bld",
     "proc_shadow_vol_veh",
     "vis_build",
-    "vis_test"};
+    "vis_test",
+    "batch_draw"};
 static const char *kD3DCallNames[PERF_D3D_COUNT] = {
     "draw_indexed", "draw",        "draw_up",   "texture",
     "render_state", "tex_stage",   "sampler",   "stream",
@@ -656,20 +665,24 @@ void EmitOverlayEvent(const char *name) {
 }
 
 void WriteCountersJson(FILE *file, const PerfCounters *c, int frames) {
-  fprintf(file,
-          "{\"draw_calls\":%.2f,\"primitives\":%.2f,\"vertices\":%.2f,"
-          "\"indices\":%.2f,\"up_draws\":%.2f,\"culled_meshes\":%.2f,"
-          "\"culled_entities\":%.2f,\"occluded_entities\":%.2f,"
-          "\"vis_occluders\":%.2f,\"vis_triangles\":%.2f,"
-          "\"vis_tested\":%.2f,\"vis_culled\":%.2f}",
-          AvgCount(c->drawCalls, frames), AvgCount(c->primitives, frames),
-          AvgCount(c->vertices, frames), AvgCount(c->indices, frames),
-          AvgCount(c->upDraws, frames), AvgCount(c->culledMeshes, frames),
-          AvgCount(c->culledEntities, frames),
-          AvgCount(c->occludedEntities, frames),
-          AvgCount(c->visOccluders, frames),
-          AvgCount(c->visOccluderTriangles, frames),
-          AvgCount(c->visTested, frames), AvgCount(c->visCulled, frames));
+  fprintf(
+      file,
+      "{\"draw_calls\":%.2f,\"primitives\":%.2f,\"vertices\":%.2f,"
+      "\"indices\":%.2f,\"up_draws\":%.2f,\"culled_meshes\":%.2f,"
+      "\"culled_entities\":%.2f,\"occluded_entities\":%.2f,"
+      "\"vis_occluders\":%.2f,\"vis_triangles\":%.2f,"
+      "\"vis_tested\":%.2f,\"vis_culled\":%.2f,"
+      "\"batch_meshes\":%.2f,\"batch_draws\":%.2f,"
+      "\"batch_rebuilt\":%.2f,\"batch_kb\":%.2f}",
+      AvgCount(c->drawCalls, frames), AvgCount(c->primitives, frames),
+      AvgCount(c->vertices, frames), AvgCount(c->indices, frames),
+      AvgCount(c->upDraws, frames), AvgCount(c->culledMeshes, frames),
+      AvgCount(c->culledEntities, frames),
+      AvgCount(c->occludedEntities, frames), AvgCount(c->visOccluders, frames),
+      AvgCount(c->visOccluderTriangles, frames), AvgCount(c->visTested, frames),
+      AvgCount(c->visCulled, frames), AvgCount(c->batchMeshes, frames),
+      AvgCount(c->batchDraws, frames), AvgCount(c->batchRebuilt, frames),
+      ((double)c->batchBytes / 1024.0) / (frames > 0 ? (double)frames : 1.0));
 }
 
 void WriteStateJson(FILE *file, const PerfCounters *c, int frames) {
@@ -1537,6 +1550,16 @@ void PerfMonitorCountVisibilityTestedEntity(void) {
 void PerfMonitorCountVisibilityCulledEntity(void) {
   if (PerfMonitorEnabled) {
     gCurrentFrame.counters.visCulled++;
+  }
+}
+
+void PerfMonitorAddBuildingBatch(int meshes, int draws, int rebuilt,
+                                 uint64_t bytes) {
+  if (PerfMonitorEnabled) {
+    gCurrentFrame.counters.batchMeshes += (uint64_t)meshes;
+    gCurrentFrame.counters.batchDraws += (uint64_t)draws;
+    gCurrentFrame.counters.batchRebuilt += (uint64_t)rebuilt;
+    gCurrentFrame.counters.batchBytes += bytes;
   }
 }
 

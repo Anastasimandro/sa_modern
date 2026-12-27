@@ -121,6 +121,7 @@ if (samples.some((s) => s.scene_parts)) {
     'proc_shadow_vol_veh',
     'vis_build',
     'vis_test',
+    'batch_draw',
   ];
   console.log('\nscene parts (ms/frame, own draws and D3D call time):');
   console.log('  part          ms/frame   draws   d3d_ms  remainder');
@@ -222,6 +223,15 @@ if (samples.some((s) => s.draw.vis_tested !== undefined)) {
       `triangles=${fmt(wmean((s) => s.draw.vis_triangles), 0)} ` +
       `tested=${fmt(wmean((s) => s.draw.vis_tested))} ` +
       `culled=${fmt(wmean((s) => s.draw.vis_culled))}`
+  );
+}
+
+if (samples.some((s) => s.draw.batch_meshes !== undefined)) {
+  console.log(
+    `building batch/frame: meshes=${fmt(wmean((s) => s.draw.batch_meshes))} ` +
+      `draws=${fmt(wmean((s) => s.draw.batch_draws))} ` +
+      `rebuilt_buckets=${fmt(wmean((s) => s.draw.batch_rebuilt))} ` +
+      `uploaded_kb=${fmt(wmean((s) => s.draw.batch_kb))}`
   );
 }
 

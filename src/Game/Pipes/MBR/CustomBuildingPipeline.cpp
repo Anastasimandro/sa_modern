@@ -1,6 +1,7 @@
 #include "CustomBuildingPipeline.h"
 #include "../../../RenderWare/plugin/matfx/effectPipes.h"
 #include "../../Core/AlphaEdgesPass.h"
+#include "../../Renderer/BuildingBatch.h"
 #include "../../RwStuff/PipelinePlugin.h"
 #include "../BuildingLightingPS2.h"
 #include "../VehicleShinePS2.h"
@@ -610,7 +611,13 @@ void CCustomBuildingPipeline::CustomPipeRenderCB(RwResEntry *repEntry,
   _rwD3D9MeshFrustumCache meshFrustumCache;
   _rwD3D9BuildMeshFrustumCache(ltm, &meshFrustumCache);
   numMeshes = resEntryHeader->numMeshes;
+  RwInt32 meshIndex = 0;
   while (numMeshes-- > 0) {
+    const RwInt32 currentMesh = meshIndex++;
+    if (CBuildingBatch::ShouldSkipMesh(atomic, currentMesh)) {
+      instancedData++;
+      continue;
+    }
     RpMaterial *material = instancedData->material;
     if (!_rwD3D9MeshVisibleCached(instancedData, ltm, &meshFrustumCache)) {
       instancedData++;
@@ -717,7 +724,8 @@ void CCustomBuildingPipeline::CustomPipeRenderCB(RwResEntry *repEntry,
     instancedData++;
   }
 
-  if (PerfMonitorDeepEnabled && !CRendererAlphaEdgesPass) {
+  if (PerfMonitorDeepEnabled && !CRendererAlphaEdgesPass &&
+      !CBuildingBatch::IsSkipActive()) {
     PerfMonitorDeepRecordBuildingAtomic(geometry, drawnMeshes);
   }
 

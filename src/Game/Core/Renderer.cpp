@@ -13,6 +13,7 @@
 #include "../Peds/Ped.h"
 #include "../Peds/PlayerPed.h"
 #include "../Pipes/CarFXRenderer.h"
+#include "../Renderer/BuildingBatch.h"
 #include "../Renderer/Draw.h"
 #include "../Renderer/PostEffects.h"
 #include "../Renderer/Shadows.h"
@@ -1170,15 +1171,35 @@ void CRenderer::RenderEverythingBarRoads() {
       continue;
     }
 
+    float dist = (ms_vecCameraPosition - pEntity->GetPosition()).Magnitude();
+    if (CBuildingBatch::IsEnabled() && CBuildingBatch::WantsEntity(pEntity)) {
+      RwUInt32 alphaRef = 0; // the driver writes a RwUInt32
+      RwRenderStateGet(rwRENDERSTATEALPHATESTFUNCTIONREF, &alphaRef);
+      if (!DrawsAlphaEdgesLast(pEntity, alphaRef, dist)) {
+        int queueResult = CBuildingBatch::QueueEntity(pEntity);
+        if (queueResult == CBuildingBatch::QUEUE_FULL) {
+          pEntity->UpdateStreamingUsage();
+          continue;
+        }
+        if (queueResult == CBuildingBatch::QUEUE_PARTIAL) {
+          RenderOneNonRoad(pEntity);
+          CBuildingBatch::EndEntity();
+          continue;
+        }
+      }
+    }
+
     RwUInt32 alphaRef = 0; // the driver writes a RwUInt32
     RwRenderStateGet(rwRENDERSTATEALPHATESTFUNCTIONREF, &alphaRef);
-    if (RenderOpaqueTexelsFirst(
-            pEntity, alphaRef,
-            (ms_vecCameraPosition - pEntity->GetPosition()).Magnitude()))
+    if (RenderOpaqueTexelsFirst(pEntity, alphaRef, dist))
       continue;
 
     RenderOneNonRoad(pEntity);
   }
+
+  PerfMonitorBeginScenePart(PERF_SCENE_PART_BATCH_DRAW);
+  CBuildingBatch::Flush();
+  PerfMonitorEndScenePart(PERF_SCENE_PART_BATCH_DRAW);
 
   float oldZShift = Scene.camera->zShift;
   RwCameraEndUpdate(Scene.camera);

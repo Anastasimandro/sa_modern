@@ -2,6 +2,7 @@
 #include "../../../RenderWare/driver/sky2/skygeomread.h" // #5949
 #include "../../../RenderWare/plugin/matfx/effectPipes.h"
 #include "../../Core/AlphaEdgesPass.h"
+#include "../../Renderer/BuildingBatch.h"
 #include "../../RwStuff/MemoryMgr.h"
 #include "../../RwStuff/PipelinePlugin.h"
 #include "../../RwStuff/lights.h"
@@ -402,7 +403,13 @@ void CCustomBuildingDNPipeline::CustomPipeRenderCB(RwResEntry *repEntry,
   _rwD3D9MeshFrustumCache meshFrustumCache;
   _rwD3D9BuildMeshFrustumCache(ltm, &meshFrustumCache);
   numMeshes = resEntryHeader->numMeshes;
+  RwInt32 meshIndex = 0;
   while (numMeshes-- > 0) {
+    const RwInt32 currentMesh = meshIndex++;
+    if (CBuildingBatch::ShouldSkipMesh(atomic, currentMesh)) {
+      instancedData++;
+      continue;
+    }
     RpMaterial *material = instancedData->material;
     if (!_rwD3D9MeshVisibleCached(instancedData, ltm, &meshFrustumCache)) {
       instancedData++;
@@ -511,7 +518,8 @@ void CCustomBuildingDNPipeline::CustomPipeRenderCB(RwResEntry *repEntry,
     instancedData++;
   }
 
-  if (PerfMonitorDeepEnabled && !CRendererAlphaEdgesPass) {
+  if (PerfMonitorDeepEnabled && !CRendererAlphaEdgesPass &&
+      !CBuildingBatch::IsSkipActive()) {
     PerfMonitorDeepRecordBuildingAtomic(geometry, drawnMeshes);
   }
 

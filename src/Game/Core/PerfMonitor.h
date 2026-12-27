@@ -96,6 +96,7 @@ enum PerfMonitorScenePart {
   PERF_SCENE_PART_PROC_SHADOW_VOL_VEHICLE,
   PERF_SCENE_PART_VIS_BUILD,
   PERF_SCENE_PART_VIS_TEST,
+  PERF_SCENE_PART_BATCH_DRAW,
   PERF_SCENE_PART_COUNT
 };
 
@@ -147,6 +148,8 @@ void PerfMonitorCountOccludedEntity(void);
 void PerfMonitorAddVisibilityOccluders(int entities, int triangles);
 void PerfMonitorCountVisibilityTestedEntity(void);
 void PerfMonitorCountVisibilityCulledEntity(void);
+void PerfMonitorAddBuildingBatch(int meshes, int draws, int rebuilt,
+                                 uint64_t bytes);
 void PerfMonitorSetRenderer(const char *name);
 void PerfMonitorEvent(const char *name);
 
