@@ -74,15 +74,30 @@ console.log(
 if (samples.some((s) => s.scene_parts)) {
   const parts = [
     'prep',
+    'construct',
+    'prerender',
     'world',
     'entities',
     'fading',
+    'fade_ents',
+    'alpha_edges',
+    'roads',
+    'water',
+    'shadows',
+    'plants',
     'effects',
     'postfx',
   ];
-  console.log('\nscene_parts (ms/frame):');
+  console.log('\nscene parts (ms/frame, own draws and D3D call time):');
+  console.log('  part          ms/frame   draws   d3d_ms  remainder');
   for (const p of parts) {
-    console.log(`  ${p.padEnd(10)} ${fmt(wmean((s) => s.scene_parts?.[p] ?? 0))}`);
+    const ms = wmean((s) => s.scene_parts?.[p] ?? 0);
+    const draws = wmean((s) => s.scene_part_draws?.[p] ?? 0);
+    const d3d = wmean((s) => s.deep?.scene_part_d3d_ms?.[p] ?? 0);
+    console.log(
+      `  ${p.padEnd(12)} ${fmt(ms).padStart(8)} ${fmt(draws).padStart(7)} ` +
+        `${fmt(d3d, 3).padStart(8)} ${fmt(ms - d3d, 3).padStart(10)}`
+    );
   }
 }
 

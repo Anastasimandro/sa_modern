@@ -37,6 +37,7 @@
 #include "Game.h"
 #include "General.h"
 #include "ModelIds.h"
+#include "PerfMonitor.h"
 #include "Physical.h"
 #include "PtrList.h"
 #include "Sector.h"
@@ -772,12 +773,16 @@ void CRenderer::RenderFadingInEntities() {
   DeActivateDirectional();
   SetAmbientColours();
 
+  PerfMonitorBeginScenePart(PERF_SCENE_PART_FADING_ENTITIES);
   CVisibilityPlugins::RenderFadingEntities();
+  PerfMonitorEndScenePart(PERF_SCENE_PART_FADING_ENTITIES);
 
   // #5749: the translucent texels of RenderEverythingBarRoads' entities, over
   // everything they're in front of: the map, the LODs, the water, the vehicles
   // and the sorted list's entities
+  PerfMonitorBeginScenePart(PERF_SCENE_PART_ALPHA_EDGES);
   RenderAlphaEdges();
+  PerfMonitorEndScenePart(PERF_SCENE_PART_ALPHA_EDGES);
 }
 
 void CRenderer::RenderFadingInUnderwaterEntities() {

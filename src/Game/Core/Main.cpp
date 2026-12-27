@@ -415,7 +415,9 @@ RwCamera *NewTileRendererCB(RwCamera *camera, RwInt32 x, RwInt32 y,
 
   CClouds::Render();
 
+  PerfMonitorBeginScenePart(PERF_SCENE_PART_ROADS);
   CRenderer::RenderRoads();
+  PerfMonitorEndScenePart(PERF_SCENE_PART_ROADS);
 
   CCoronas::RenderReflections();
 
@@ -639,7 +641,9 @@ void RenderScene() {
 
   DoRWRenderHorizon();
 
+  PerfMonitorBeginScenePart(PERF_SCENE_PART_ROADS);
   CRenderer::RenderRoads();
+  PerfMonitorEndScenePart(PERF_SCENE_PART_ROADS);
 
   CCoronas::RenderReflections();
 
@@ -653,7 +657,9 @@ void RenderScene() {
 
   if (!bUnderWater) {
     RwRenderStateSet(rwRENDERSTATECULLMODE, (void *)rwCULLMODECULLNONE);
+    PerfMonitorBeginScenePart(PERF_SCENE_PART_WATER);
     CWaterLevel::RenderWater();
+    PerfMonitorEndScenePart(PERF_SCENE_PART_WATER);
     RwRenderStateSet(rwRENDERSTATECULLMODE, (void *)rwCULLMODECULLBACK);
   }
 
@@ -684,8 +690,10 @@ void RenderScene() {
     RwRenderStateGet(rwRENDERSTATEALPHATESTFUNCTION, &alphaTestFunction);
     RwRenderStateSet(rwRENDERSTATEALPHATESTFUNCTION,
                      (void *)rwALPHATESTFUNCTIONALWAYS);
+    PerfMonitorBeginScenePart(PERF_SCENE_PART_SHADOWS);
     CShadows::RenderStaticShadows();
     CShadows::RenderStoredShadows();
+    PerfMonitorEndScenePart(PERF_SCENE_PART_SHADOWS);
     RwRenderStateSet(rwRENDERSTATEALPHATESTFUNCTION, alphaTestFunction);
 
     RwCameraEndUpdate(Scene.camera);
@@ -695,7 +703,9 @@ void RenderScene() {
 
   g_breakMan.Render(true);
 
+  PerfMonitorBeginScenePart(PERF_SCENE_PART_PLANTS);
   CPlantMgr::Render();
+  PerfMonitorEndScenePart(PERF_SCENE_PART_PLANTS);
 
   RwRenderStateSet(rwRENDERSTATECULLMODE, (void *)rwCULLMODECULLNONE);
 
@@ -707,11 +717,15 @@ void RenderScene() {
 
   if (bUnderWater) {
     RwRenderStateSet(rwRENDERSTATECULLMODE, (void *)rwCULLMODECULLNONE);
+    PerfMonitorBeginScenePart(PERF_SCENE_PART_WATER);
     CWaterLevel::RenderWater();
+    PerfMonitorEndScenePart(PERF_SCENE_PART_WATER);
     RwRenderStateSet(rwRENDERSTATECULLMODE, (void *)rwCULLMODECULLBACK);
   }
 
+  PerfMonitorBeginScenePart(PERF_SCENE_PART_SHADOWS);
   RenderStencilShadows();
+  PerfMonitorEndScenePart(PERF_SCENE_PART_SHADOWS);
 }
 
 void RenderEffects() {
@@ -1125,12 +1139,16 @@ void Idle(void *param) {
 
     PerfMonitorBeginPhase(PERF_PHASE_SCENE);
     PerfMonitorBeginScenePart(PERF_SCENE_PART_PREP);
+    PerfMonitorBeginScenePart(PERF_SCENE_PART_CONSTRUCT_LIST);
     CRenderer::ConstructRenderList();
+    PerfMonitorEndScenePart(PERF_SCENE_PART_CONSTRUCT_LIST);
 
+    PerfMonitorBeginScenePart(PERF_SCENE_PART_PRERENDER);
     CRenderer::PreRender();
     CWorld::ProcessPedsAfterPreRender();
 
     g_realTimeShadowMan.Update();
+    PerfMonitorEndScenePart(PERF_SCENE_PART_PRERENDER);
 
     CMirrors::BeforeMainRender();
     PerfMonitorEndScenePart(PERF_SCENE_PART_PREP);
