@@ -215,8 +215,8 @@ inline float QuantizeDec3N(float v) {
   return (float)q * (1.0f / 511.0f);
 }
 
-bool AtomicHasLocalLight(const RpAtomic *atomic) {
-  const RwSphere *sphere = RpAtomicGetWorldBoundingSphere((RpAtomic *)atomic);
+bool AtomicHasLocalLight(RpAtomic *atomic) {
+  const RwSphere *sphere = RpAtomicGetWorldBoundingSphere(atomic);
   if (sphere == nullptr)
     return true;
   RwLLLink *curSector =
@@ -281,7 +281,7 @@ void BuildWorldVerts(AtomicCache *ac, RpGeometry *geometry,
   const int numTexCoords = geometry->numTexCoordSets;
   ac->verts.resize((size_t)numVerts * ac->stride);
   const RwV3d *pos = geometry->morphTarget[0].verts;
-  const RpVertexNormal *nrm =
+  const RwV3d *nrm =
       (flags & rpGEOMETRYNORMALS) ? geometry->morphTarget[0].normals : nullptr;
   const RwRGBA *prelit =
       (flags & rpGEOMETRYPRELIT) ? geometry->preLitLum : nullptr;
@@ -292,8 +292,7 @@ void BuildWorldVerts(AtomicCache *ac, RpGeometry *geometry,
     RwV3dTransformPoint(&worldPos, &pos[i], ltm);
     memcpy(dst, &worldPos, sizeof(worldPos));
     if (nrm != nullptr) {
-      RwV3d n;
-      RPV3DFROMVERTEXNORMAL(n, nrm[i]);
+      RwV3d n = nrm[i];
       if (quantize) {
         n.x = QuantizeDec3N(n.x);
         n.y = QuantizeDec3N(n.y);
