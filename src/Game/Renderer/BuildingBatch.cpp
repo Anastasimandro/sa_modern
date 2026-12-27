@@ -827,7 +827,7 @@ bool CBuildingBatch::WantsEntity(const CEntity *pEntity) {
   if (CTagManager::IsTag(pEntity))
     return false;
   const int32 modelIndex = pEntity->GetModelIndex();
-  if (modelIndex == MI_JELLYFISH || modelIndex == MI_JELLYFISH01)
+  if (modelIndex == MODEL_JELLYFISH || modelIndex == MODEL_JELLYFISH01)
     return false;
   return true;
 }
