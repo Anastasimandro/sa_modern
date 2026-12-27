@@ -1155,9 +1155,13 @@ void Idle(void *param) {
 
     PerfMonitorBeginScenePart(PERF_SCENE_PART_PRERENDER);
     CRenderer::PreRender();
+    PerfMonitorBeginScenePart(PERF_SCENE_PART_PRERENDER_PEDS);
     CWorld::ProcessPedsAfterPreRender();
+    PerfMonitorEndScenePart(PERF_SCENE_PART_PRERENDER_PEDS);
 
+    PerfMonitorBeginScenePart(PERF_SCENE_PART_PRERENDER_RT_SHADOW);
     g_realTimeShadowMan.Update();
+    PerfMonitorEndScenePart(PERF_SCENE_PART_PRERENDER_RT_SHADOW);
     PerfMonitorEndScenePart(PERF_SCENE_PART_PRERENDER);
 
     CMirrors::BeforeMainRender();

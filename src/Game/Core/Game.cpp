@@ -121,6 +121,7 @@
 #include "../Renderer/StencilShadows.h"
 #include "../RwStuff/RwCam.h"
 #include "Main.h"
+#include "PerfMonitor.h"
 // MessageLoop
 #include "../win/osw.h"
 #include "MovieTool.h"
@@ -549,7 +550,9 @@ void CGame::Process() {
   g_LoadMonitor.BeginFrame();
 
   millisecondTimer = CTimer::GetCurrentTimeInMilleseconds();
+  PerfMonitorBeginScenePart(PERF_SCENE_PART_PROCESS_STREAMING);
   CStreaming::Update();
+  PerfMonitorEndScenePart(PERF_SCENE_PART_PROCESS_STREAMING);
   millisecondTimer = CTimer::GetCurrentTimeInMilleseconds() - millisecondTimer;
 
   CCutsceneMgr::Update();
@@ -574,7 +577,9 @@ void CGame::Process() {
 
     CWeather::Update();
 
+    PerfMonitorBeginScenePart(PERF_SCENE_PART_PROCESS_SCRIPTS);
     CTheScripts::Process();
+    PerfMonitorEndScenePart(PERF_SCENE_PART_PROCESS_SCRIPTS);
 
     CCollision::Update();
 
@@ -595,6 +600,7 @@ void CGame::Process() {
 
     gFireManager.Update();
 
+    PerfMonitorBeginScenePart(PERF_SCENE_PART_PROCESS_POPULATION);
     if (millisecondTimer < GAME_STREAMING_BUSY_TIME) {
       millisecondTimer = CTimer::GetCurrentTimeInMilleseconds();
       CPopulation::Update(true);
@@ -603,6 +609,7 @@ void CGame::Process() {
     } else {
       CPopulation::Update(false);
     }
+    PerfMonitorEndScenePart(PERF_SCENE_PART_PROCESS_POPULATION);
 
     CWeapon::UpdateWeapons();
 
@@ -621,7 +628,9 @@ void CGame::Process() {
 
     CReplay::Update();
 
+    PerfMonitorBeginScenePart(PERF_SCENE_PART_PROCESS_WORLD);
     CWorld::Process();
+    PerfMonitorEndScenePart(PERF_SCENE_PART_PROCESS_WORLD);
 
     // ME (#3296): libGTASA's eOldMode, eMode, TotalCarsOnMap, bCpraceActive and
     // bHeist4Active are mobile's traffic setting (MobileSettings MS_Traffic)
@@ -650,10 +659,12 @@ void CGame::Process() {
     if (g_InterestingEvents.IsActive())
       g_InterestingEvents.ScanForNearbyEntities();
 
+    PerfMonitorBeginScenePart(PERF_SCENE_PART_PROCESS_CAMERA);
     if (replayNotInProgress())
       TheCamera.Process();
     else
       TheCamera.ProcessFade();
+    PerfMonitorEndScenePart(PERF_SCENE_PART_PROCESS_CAMERA);
 
     CCullZones::Update();
 

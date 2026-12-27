@@ -1005,6 +1005,7 @@ static bool IsEntityBoxVisibleInCamera(const CEntity &entity,
 }
 
 bool CEntity::GetIsOnScreen() {
+  PerfScenePartScope perfScope(PERF_SCENE_PART_GET_ON_SCREEN);
   CVector centre;
   GetBoundCentre(centre);
   const float radius = GetBoundRadius();

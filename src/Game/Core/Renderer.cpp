@@ -1728,14 +1728,12 @@ CRenderer::VisibilityState CRenderer::SetupEntityVisibility(CEntity *pEntity,
   if (!pEntity->IsInCurrentArea())
     return ENTITY_INVISIBLE;
 
-  CVector distV;
   CEntity *pLod = pEntity->GetLod();
-  if (pLod)
-    distV = pLod->GetPosition();
-  else
-    distV = pEntity->GetPosition();
-  distV -= ms_vecCameraPosition;
-  dist = distV.Magnitude();
+  if (pLod) {
+    CVector distV = pLod->GetPosition();
+    distV -= ms_vecCameraPosition;
+    dist = distV.Magnitude();
+  }
 
   // An entity whose draw range goes past the near scan's edge fades out at the
   // edge instead of being cut off there. PC's edge is 300 m; #5729: the scan's
@@ -1783,14 +1781,12 @@ CRenderer::SetupBigBuildingVisibility(CEntity *pEntity, float &dist) {
     return ENTITY_INVISIBLE;
   }
 
-  CVector distV;
   CEntity *pLod = pEntity->GetLod();
-  if (pLod)
-    distV = pLod->GetPosition();
-  else
-    distV = pEntity->GetPosition();
-  distV -= ms_vecCameraPosition;
-  dist = distV.Magnitude();
+  if (pLod) {
+    CVector distV = pLod->GetPosition();
+    distV -= ms_vecCameraPosition;
+    dist = distV.Magnitude();
+  }
 
   if (pEntity->HasLodChildBeenRendered()) {
     if (pLod)
@@ -2038,7 +2034,10 @@ void CRenderer::ScanSectorList(Int32 BlockX, Int32 BlockY) {
         pEntity->SetScanCode(CWorld::GetCurrentScanCode());
         pEntity->m_nFlags.bOffscreen = false;
 
-        visState = SetupEntityVisibility(pEntity, distance);
+        {
+          PerfScenePartScope scanScope(PERF_SCENE_PART_SCAN_SETUP);
+          visState = SetupEntityVisibility(pEntity, distance);
+        }
         switch (visState) {
         case ENTITY_STREAM_MODEL:
           if (!CStreaming::IsStreamingDisabled() && pEntity->GetIsOnScreen() &&
@@ -2138,7 +2137,10 @@ void CRenderer::ScanBigBuildingList(Int32 BlockX, Int32 BlockY) {
         continue;
       pEntity->SetScanCode(CWorld::GetCurrentScanCode());
 
-      visState = SetupBigBuildingVisibility(pEntity, distance);
+      {
+        PerfScenePartScope scanScope(PERF_SCENE_PART_SCAN_SETUP);
+        visState = SetupBigBuildingVisibility(pEntity, distance);
+      }
 
       switch (visState) {
       case ENTITY_STREAM_MODEL:
