@@ -105,6 +105,14 @@ public:
   float m_fExtrudeFloorZ;
   CVector m_vecExtrudeLight;
   CVector m_vecExtrudePos;
+  // experimental/more-performance: the volume is rebuilt only when the
+  // entity's transform, collision data or the light direction changed (and,
+  // for buildings, once every ray of its extrudes has been cast)
+  bool m_bCacheValid;
+  float m_CacheMatrix[12];
+  CVector m_CacheLight;
+  const void *m_CacheColData;
+  float m_CacheExtrude;
 
   CStencilShadowObject();
   ~CStencilShadowObject();
@@ -133,6 +141,53 @@ struct CStencilShadowEdge {
   UInt16 m_nVertex1;
   UInt16 m_nVertex2;
 };
+
+// experimental/more-performance: the scratch buffers CStencilShadows__Process
+// used to malloc (0x6000 bytes each) and free every frame
+static CStencilShadowEdge
+    aStencilShadowEdges[0x6000 / sizeof(CStencilShadowEdge)];
+static CVector aStencilShadowPointIn[0x6000 / sizeof(CVector)];
+static CVector aStencilShadowPointOut[0x6000 / sizeof(CVector)];
+
+static void CacheStencilShadowVolume(CStencilShadowObject *pObject,
+                                     const CMatrix &matrix,
+                                     const CVector &light, const void *pColData,
+                                     float fExtrude) {
+  pObject->m_CacheMatrix[0] = matrix.xx;
+  pObject->m_CacheMatrix[1] = matrix.yx;
+  pObject->m_CacheMatrix[2] = matrix.zx;
+  pObject->m_CacheMatrix[3] = matrix.xy;
+  pObject->m_CacheMatrix[4] = matrix.yy;
+  pObject->m_CacheMatrix[5] = matrix.zy;
+  pObject->m_CacheMatrix[6] = matrix.xz;
+  pObject->m_CacheMatrix[7] = matrix.yz;
+  pObject->m_CacheMatrix[8] = matrix.zz;
+  pObject->m_CacheMatrix[9] = matrix.tx;
+  pObject->m_CacheMatrix[10] = matrix.ty;
+  pObject->m_CacheMatrix[11] = matrix.tz;
+  pObject->m_CacheLight = light;
+  pObject->m_CacheColData = pColData;
+  pObject->m_CacheExtrude = fExtrude;
+  pObject->m_bCacheValid = true;
+}
+
+static bool
+CachedStencilShadowVolumeMatches(const CStencilShadowObject *pObject,
+                                 const CMatrix &matrix, const CVector &light,
+                                 const void *pColData, float fExtrude) {
+  if (!pObject->m_bCacheValid || pObject->m_CacheColData != pColData ||
+      pObject->m_CacheExtrude != fExtrude ||
+      pObject->m_CacheLight.x != light.x ||
+      pObject->m_CacheLight.y != light.y || pObject->m_CacheLight.z != light.z)
+    return false;
+  const float *cached = pObject->m_CacheMatrix;
+  return cached[0] == matrix.xx && cached[1] == matrix.yx &&
+         cached[2] == matrix.zx && cached[3] == matrix.xy &&
+         cached[4] == matrix.yy && cached[5] == matrix.zy &&
+         cached[6] == matrix.xz && cached[7] == matrix.yz &&
+         cached[8] == matrix.zz && cached[9] == matrix.tx &&
+         cached[10] == matrix.ty && cached[11] == matrix.tz;
+}
 
 CStencilShadowObject::CStencilShadowObject() {}
 
@@ -223,6 +278,7 @@ bool InitStencilShadows() {
     pObject->m_nNumVertices = 0;
     pObject->m_nMaxVertices = 0;
     pObject->m_pVertices = nullptr;
+    pObject->m_bCacheValid = false;
     if (i == 0)
       pObject->m_pPrev = nullptr;
     else
@@ -292,10 +348,14 @@ bool BuildVehicleStencilShadowVolume(CStencilShadowObject *pObject,
 
   CCollisionData *pColData = pEntity->GetColModel().GetCollisionData();
 
-  if (!pColData)
+  if (!pColData) {
+    pObject->m_bCacheValid = false;
     return false;
-  if (pColData->m_nNoOfShadTriangles != pObject->m_nNumShadowTriangles)
+  }
+  if (pColData->m_nNoOfShadTriangles != pObject->m_nNumShadowTriangles) {
+    pObject->m_bCacheValid = false;
     return false;
+  }
 
   CMatrix *pMatrix = &pEntity->GetMatrix();
 
@@ -305,11 +365,15 @@ bool BuildVehicleStencilShadowVolume(CStencilShadowObject *pObject,
     pMatrix = &((CBike *)pEntity)->m_LeanMatrix;
   }
 
+  const CVector &vecLight = vecStencilShadowLightDirection;
+  if (CachedStencilShadowVolumeMatches(pObject, *pMatrix, vecLight, pColData,
+                                       fExtrude))
+    return true;
+
   CMatrix invMatrix;
 
   Invert(*pMatrix, invMatrix);
 
-  CVector vecLight = vecStencilShadowLightDirection;
   CVector vecLocalLight;
   {
     CVector vecOrigin(0.0f, 0.0f, 0.0f);
@@ -404,6 +468,7 @@ bool BuildVehicleStencilShadowVolume(CStencilShadowObject *pObject,
     *pVertices = vec[2];
     pObject->m_nNumVertices += 6;
   }
+  CacheStencilShadowVolume(pObject, *pMatrix, vecLight, pColData, fExtrude);
   return true;
 }
 
@@ -600,22 +665,34 @@ bool someShittyCrash_afterCarBlownUp(CStencilShadowObject *pObject,
 
   CCollisionData *pColData = pEntity->GetColModel().GetCollisionData();
 
-  if (!pColData)
+  if (!pColData) {
+    pObject->m_bCacheValid = false;
     return false;
-  if (pColData->m_nNoOfShadTriangles != pObject->m_nNumShadowTriangles)
+  }
+  if (pColData->m_nNoOfShadTriangles != pObject->m_nNumShadowTriangles) {
+    pObject->m_bCacheValid = false;
     return false;
+  }
 
   CMatrix *pMatrix = &pEntity->GetMatrix();
+  const CVector &vecLight = vecStencilShadowLightDirection;
+  Int32 numPoints = pColData->m_nNoOfShadTriangleVerts;
+
+  if (pObject->m_bCacheValid && pObject->m_bExtrudesReady &&
+      pObject->m_nNumExtrudes == numPoints &&
+      pObject->m_nNextExtrude >= numPoints &&
+      CachedStencilShadowVolumeMatches(pObject, *pMatrix, vecLight, pColData,
+                                       0.0f))
+    return true;
 
   CMatrix invMatrix;
 
   Invert(*pMatrix, invMatrix);
 
-  CVector vecLight = vecStencilShadowLightDirection;
   CVector vecLocalLight;
   {
     CVector vecOrigin(0.0f, 0.0f, 0.0f);
-    CVector vecTip = vecStencilShadowLightDirection;
+    CVector vecTip = vecLight;
 
     vecOrigin = invMatrix * vecOrigin;
     vecTip = invMatrix * vecTip;
@@ -630,7 +707,6 @@ bool someShittyCrash_afterCarBlownUp(CStencilShadowObject *pObject,
   numEdges = 0;
   CVector *pPointsIn = pointIn;
   CVector *pPointsOut = pointOut;
-  Int32 numPoints = pColData->m_nNoOfShadTriangleVerts;
 
   for (Int32 i = 0; i < numPoints; i++)
     pColData->GetShadTrianglePoint(pPointsIn[i], i);
@@ -715,6 +791,7 @@ bool someShittyCrash_afterCarBlownUp(CStencilShadowObject *pObject,
     *pVertices = vec[2];
     pObject->m_nNumVertices += 6;
   }
+  CacheStencilShadowVolume(pObject, *pMatrix, vecLight, pColData, 0.0f);
   return true;
 }
 
@@ -816,6 +893,7 @@ CStencilShadowObject *CStencilShadowObject::Init(CEntity *pEntity, UInt8 type) {
       m_pOwner = pEntity;
       m_nType = type;
       m_nNumVertices = 0;
+      m_bCacheValid = false;
       m_pVertices =
           (CVector *)CMemoryMgr::Malloc(m_nMaxVertices * sizeof(CVector), 0);
       REGREF(m_pOwner, &m_pOwner);
@@ -843,6 +921,7 @@ void CStencilShadowObject::Shutdown() {
   }
   m_nNumExtrudes = 0;
   m_bExtrudesReady = false;
+  m_bCacheValid = false;
   MoveStencilShadowObject(&pStencilShadowObjects, &pFreeStencilShadowObjects,
                           this);
 }
@@ -1427,9 +1506,9 @@ bool CStencilShadows__Process(const CVector &vecCentre) {
   else
     CStencilShadows__ListEntities(vecCentre, true);
 
-  pStencilShadowEdges = (CStencilShadowEdge *)CMemoryMgr::Malloc(0x6000, 0);
-  pointIn = (CVector *)CMemoryMgr::Malloc(0x6000, 0);
-  pointOut = (CVector *)CMemoryMgr::Malloc(0x6000, 0);
+  pStencilShadowEdges = aStencilShadowEdges;
+  pointIn = aStencilShadowPointIn;
+  pointOut = aStencilShadowPointOut;
 
   Int32 numType1 = 0;
   CStencilShadowObject *pObject = pStencilShadowObjects;
@@ -1439,23 +1518,25 @@ bool CStencilShadows__Process(const CVector &vecCentre) {
 
     switch (pObject->m_nType) {
     case STENCIL_SHADOW_TYPE_BUILDING:
-      if ((numType1 & 3) == nStencilShadowSlot)
+      if ((numType1 & 3) == nStencilShadowSlot) {
+        PerfMonitorBeginScenePart(PERF_SCENE_PART_PROC_SHADOW_VOL_BUILDING);
         someShittyCrash_afterCarBlownUp(pObject, vecCentre);
+        PerfMonitorEndScenePart(PERF_SCENE_PART_PROC_SHADOW_VOL_BUILDING);
+      }
       numType1++;
       break;
     case STENCIL_SHADOW_TYPE_VEHICLE:
+      PerfMonitorBeginScenePart(PERF_SCENE_PART_PROC_SHADOW_VOL_VEHICLE);
       BuildVehicleStencilShadowVolume(pObject, vecCentre);
+      PerfMonitorEndScenePart(PERF_SCENE_PART_PROC_SHADOW_VOL_VEHICLE);
       break;
     }
     pObject = pNext;
   }
 
   nStencilShadowSlot = (nStencilShadowSlot + 1) & 3;
-  CMemoryMgr::Free(pStencilShadowEdges);
   pStencilShadowEdges = nullptr;
-  CMemoryMgr::Free(pointIn);
   pointIn = nullptr;
-  CMemoryMgr::Free(pointOut);
   pointOut = nullptr;
   return true;
 }

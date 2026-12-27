@@ -373,15 +373,26 @@ void CRenderer::NoteFarthestDrawn(CEntity *pEntity,
   // LOD scale (ms_lowLodDistScale) draws big LODs well past the far clip plus
   // their radius, and its far plane hid them
   const CBox &box = pModelInfo->GetColModel().GetBoundBox();
-  float top = 0.0f;
-  for (int32 i = 0; i < 8; i++) {
-    CVector corner((i & 1) ? box.m_vecMax.x : box.m_vecMin.x,
-                   (i & 2) ? box.m_vecMax.y : box.m_vecMin.y,
-                   (i & 4) ? box.m_vecMax.z : box.m_vecMin.z);
-    CVector world;
-    pEntity->TransformIntoWorldSpace(world, corner);
-    if (i == 0 || world.z > top)
-      top = world.z;
+  float top;
+  if (pEntity->m_pMat) {
+    // experimental/more-performance: the same row of the matrix as
+    // CMatrix::operator*, inlined; the 8 corner transforms are otherwise
+    // out-of-line calls (and for a simple transform, 8 trig pairs).
+    const CMatrix &mat = *pEntity->m_pMat;
+    top = 0.0f;
+    for (int32 i = 0; i < 8; i++) {
+      const float localX = (i & 1) ? box.m_vecMax.x : box.m_vecMin.x;
+      const float localY = (i & 2) ? box.m_vecMax.y : box.m_vecMin.y;
+      const float localZ = (i & 4) ? box.m_vecMax.z : box.m_vecMin.z;
+      const float worldZ =
+          mat.zx * localX + mat.zy * localY + mat.zz * localZ + mat.tz;
+      if (i == 0 || worldZ > top)
+        top = worldZ;
+    }
+  } else {
+    // a simple transform rotates about z only, so the highest corner is
+    // always the box's maximum z plus the translation
+    top = box.m_vecMax.z + pEntity->m_transform.GetTranslate().z;
   }
   if (top > ms_vecCameraPosition.z)
     ms_fFarthestDrawn = reach;
