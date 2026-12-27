@@ -12,6 +12,7 @@ From PowerShell, before starting the game:
 $env:GTASA_PERF_LOG = "$env:TEMP\sa_perf.jsonl"
 $env:GTASA_PERF_LOG_FRAMES = "1"   # also writes sa_perf.jsonl.frames.csv
 $env:GTASA_PERF_OVERLAY = "1"      # in-game panel (optional)
+$env:GTASA_PERF_DEEP = "1"         # deep diagnostics (optional, slower)
 & "C:\path\to\gta_sa.exe"
 ```
 
@@ -23,6 +24,11 @@ $env:GTASA_PERF_OVERLAY = "1"      # in-game panel (optional)
 - `GTASA_PERF_OVERLAY=1` draws a panel in-game with FPS/frame times, phases,
   draw/state counters, render scale, memory and a rolling frame-time graph. It
   can be used with or without a log file.
+- `GTASA_PERF_DEEP=1` enables the deep diagnostics: per-call D3D9 time
+  (`deep.d3d_ms`), building draw/state/texture/geometry reuse stats
+  (`deep.building`), and per-interval `deep.top_render_states`. It measures
+  every wrapped D3D9 call with `rdtsc` and hashes the building meshes, so it
+  adds CPU overhead; use it for diagnosis, not for headline FPS numbers.
 - `PerfMonitorShutdown` runs at `rsTERMINATE` and writes the final partial
   interval and the overall `summary` line.
 
@@ -48,8 +54,29 @@ $env:GTASA_PERF_OVERLAY = "1"      # in-game panel (optional)
   overall category averages and lists the twelve `D3DRENDERSTATETYPE` ids
   changed most often per frame (`top_render_states`, as `[id, per_frame]`
   pairs).
+- Scene sub-phases (`scene_parts`, ms per frame): `prep`
+  (`ConstructRenderList` + `PreRender` + `ProcessPedsAfterPreRender` + shadow
+  update + mirror setup), `world` (Render Scale scene open through
+  `RenderScene`), `entities` (`CRenderer::RenderEverythingBarRoads` inside
+  `world`), `fading` (`CRenderer::RenderFadingInEntities` inside `world`),
+  `effects` (`RenderEffects`) and `postfx` (`CPostEffects::Render` inside
+  `effects`).
 - Context: resolution, render scale, renderer name on Windows, game state,
-  menu/cutscene/area flags, working set and private memory (Windows/Linux).
+  menu/cutscene/area flags, player and camera positions, game clock
+  (`clock` with `h`/`m`), weather type/rain/fog, working set and private memory
+  (Windows/Linux). `draw.occluded_entities` counts entities rejected by
+  `CEntity::IsEntityOccluded` (the manual occluder system), separately from
+  `culled_entities` (the box frustum test in `GetIsOnScreen`).
+- Deep diagnostics (`deep.building`, per-frame averages): building atomics
+  entered, atomics with every mesh culled, meshes drawn, translucent meshes,
+  unique textures, unique effective state buckets (texture + material colour +
+  surface props + geometry flags + vertex alpha + DN/env-map pass; a hash, so
+  collisions are negligible), and repeated atomics/draws whose geometry was
+  already drawn this frame (instancing potential). `deep.d3d_ms` splits the
+  measured time inside the actual D3D9 device calls by kind: `draw_indexed`,
+  `draw`, `draw_up`, `texture`, `render_state`, `tex_stage`, `sampler`,
+  `stream`, `indices`, `declaration`, `transform`, `shader`, `constants`,
+  `material` and `lights`. Time outside those calls is engine/RenderWare work.
 - `event` lines record game/menu/cutscene/area state changes and explicit
   markers from future optimizations.
 

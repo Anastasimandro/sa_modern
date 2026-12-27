@@ -870,7 +870,7 @@ void EmitSummary() {
       "\"frame_ms\":{\"avg\":%.2f,\"min\":%.2f,\"max\":%.2f,"
       "\"p50\":%.2f,\"p95\":%.2f,\"p99\":%.2f},\"work_ms\":%.2f,"
       "\"phases\":{\"process\":%.2f,\"scene\":%.2f,\"menu\":%.2f,"
-      "\"hud\":%.2f,\"present\":%.2f},",
+      "\"hud\":%.2f,\"present\":%.2f}",
       nowS, nowS, (unsigned long long)gOverall.frames, fpsAvg, fpsMin, fpsMax,
       frameAvgMs, UsToMs(gOverall.dtMinUs), UsToMs(gOverall.dtMaxUs), p50, p95,
       p99, workAvgMs, PhaseAvgMs(&gOverall, PERF_PHASE_PROCESS),
