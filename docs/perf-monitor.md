@@ -67,7 +67,13 @@ $env:GTASA_PERF_DEEP = "1"         # deep diagnostics (optional, slower)
   (`CPostEffects::Render`). `scene_part_draws` attributes every draw to the
   innermost active part; `deep.scene_part_d3d_ms` attributes deep D3D call
   time the same way. Nested parts include their children's time, the attributes
-  are exclusive.
+  are exclusive. Newer runs also split shadow-volume building
+  (`proc_shadow_vol` -> `proc_shadow_vol_bld` / `proc_shadow_vol_veh`),
+  visibility (`get_on_screen`, `is_occluded`, `scan_setup`), process groups
+  (`proc_streaming`, `proc_scripts`, `proc_population`, `proc_world`,
+  `proc_camera`, `proc_shadow_vol`, `proc_fx`, `proc_water_pre`, `proc_pad`,
+  `proc_pickups`, `proc_carctrl`), real-time shadows (`rt_shadow_cam`,
+  `rt_shadow_post`) and prerender steps (`pre_peds`, `pre_rt_shadow`).
 - Context: resolution, render scale, renderer name on Windows, game state,
   menu/cutscene/area flags, player and camera positions, game clock
   (`clock` with `h`/`m`), weather type/rain/fog, working set and private memory
