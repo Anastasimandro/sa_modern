@@ -84,9 +84,20 @@ if (samples.some((s) => s.scene_parts)) {
     'roads',
     'water',
     'shadows',
+    'shadow_update',
+    'shadow_static',
+    'shadow_stored',
+    'shadow_stencil',
     'plants',
     'effects',
     'postfx',
+    'construct_occ',
+    'construct_scan',
+    'construct_lods',
+    'construct_stream',
+    'prerender_lods',
+    'prerender_vis',
+    'building_cb',
   ];
   console.log('\nscene parts (ms/frame, own draws and D3D call time):');
   console.log('  part          ms/frame   draws   d3d_ms  remainder');

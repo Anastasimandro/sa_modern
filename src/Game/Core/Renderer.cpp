@@ -680,7 +680,9 @@ void CRenderer::ConstructRenderList() {
 
   CMirrors::BeforeConstructRenderList();
 
+  PerfMonitorBeginScenePart(PERF_SCENE_PART_CONSTRUCT_OCCLUSION);
   COcclusion::ProcessBeforeRendering();
+  PerfMonitorEndScenePart(PERF_SCENE_PART_CONSTRUCT_OCCLUSION);
 
   ms_nNoOfVisibleEntities = 0;
   ms_nNoOfVisibleLods = 0;
@@ -698,19 +700,29 @@ void CRenderer::ConstructRenderList() {
 
   RequestModelsAhead();
 
+  PerfMonitorBeginScenePart(PERF_SCENE_PART_CONSTRUCT_SCAN);
   ScanWorld();
+  PerfMonitorEndScenePart(PERF_SCENE_PART_CONSTRUCT_SCAN);
 
+  PerfMonitorBeginScenePart(PERF_SCENE_PART_CONSTRUCT_LODS);
   ProcessLodRenderLists();
+  PerfMonitorEndScenePart(PERF_SCENE_PART_CONSTRUCT_LODS);
 
+  PerfMonitorBeginScenePart(PERF_SCENE_PART_CONSTRUCT_STREAM);
   CStreaming::StartRenderEntities();
+  PerfMonitorEndScenePart(PERF_SCENE_PART_CONSTRUCT_STREAM);
 }
 
 void CRenderer::PreRender() {
+  PerfMonitorBeginScenePart(PERF_SCENE_PART_PRERENDER_LODS);
   for (int32 i = 0; i < ms_nNoOfVisibleLods; i++)
     ms_aVisibleLodPtrs[i]->PreRender();
+  PerfMonitorEndScenePart(PERF_SCENE_PART_PRERENDER_LODS);
 
+  PerfMonitorBeginScenePart(PERF_SCENE_PART_PRERENDER_VISIBLE);
   for (int32 i = 0; i < ms_nNoOfVisibleEntities; i++)
     ms_aVisibleEntityPtrs[i]->PreRender();
+  PerfMonitorEndScenePart(PERF_SCENE_PART_PRERENDER_VISIBLE);
 
   for (int32 i = 0; i < ms_nNoOfVisibleSuperLods; i++)
     ms_aVisibleSuperLodPtrs[i]->PreRender();

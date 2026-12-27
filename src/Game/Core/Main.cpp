@@ -457,7 +457,9 @@ RwCamera *NewTileRendererCB(RwCamera *camera, RwInt32 x, RwInt32 y,
     RwCameraSetNearClipPlane(Scene.camera, clipNearOld + n);
     RwCameraSetFarClipPlane(Scene.camera, clipFarOld + n);
 
+    PerfMonitorBeginScenePart(PERF_SCENE_PART_SHADOW_UPDATE);
     CShadows::UpdateStaticShadows();
+    PerfMonitorEndScenePart(PERF_SCENE_PART_SHADOW_UPDATE);
     if (!CMirrors::bRenderingReflection)
       CShadows::RenderStaticShadows();
     if (!CMirrors::bRenderingReflection)
@@ -679,7 +681,9 @@ void RenderScene() {
     RwCameraSetNearClipPlane(Scene.camera, clipNearOld + n);
     RwCameraBeginUpdate(Scene.camera);
 
+    PerfMonitorBeginScenePart(PERF_SCENE_PART_SHADOW_UPDATE);
     CShadows::UpdateStaticShadows();
+    PerfMonitorEndScenePart(PERF_SCENE_PART_SHADOW_UPDATE);
     // Fix from SilentPatch (MIT, by Silent): the static and stored shadows are
     // drawn with the alpha test off. PC leaves it on, and the shadow functions
     // set its reference to 0, so a pixel needs some alpha: the light patches
@@ -691,8 +695,12 @@ void RenderScene() {
     RwRenderStateSet(rwRENDERSTATEALPHATESTFUNCTION,
                      (void *)rwALPHATESTFUNCTIONALWAYS);
     PerfMonitorBeginScenePart(PERF_SCENE_PART_SHADOWS);
+    PerfMonitorBeginScenePart(PERF_SCENE_PART_SHADOW_STATIC);
     CShadows::RenderStaticShadows();
+    PerfMonitorEndScenePart(PERF_SCENE_PART_SHADOW_STATIC);
+    PerfMonitorBeginScenePart(PERF_SCENE_PART_SHADOW_STORED);
     CShadows::RenderStoredShadows();
+    PerfMonitorEndScenePart(PERF_SCENE_PART_SHADOW_STORED);
     PerfMonitorEndScenePart(PERF_SCENE_PART_SHADOWS);
     RwRenderStateSet(rwRENDERSTATEALPHATESTFUNCTION, alphaTestFunction);
 
@@ -724,7 +732,9 @@ void RenderScene() {
   }
 
   PerfMonitorBeginScenePart(PERF_SCENE_PART_SHADOWS);
+  PerfMonitorBeginScenePart(PERF_SCENE_PART_SHADOW_STENCIL);
   RenderStencilShadows();
+  PerfMonitorEndScenePart(PERF_SCENE_PART_SHADOW_STENCIL);
   PerfMonitorEndScenePart(PERF_SCENE_PART_SHADOWS);
 }
 
@@ -1239,7 +1249,9 @@ void Idle(void *param) {
     // stored in the same place. A dark frame frees them as a drawn frame does;
     // the permanent shadows that CGame::Process stored this frame stay
     if (TheCamera.GetScreenFadeStatus() == DARK_SCREEN)
-      CShadows::UpdateStaticShadows();
+      PerfMonitorBeginScenePart(PERF_SCENE_PART_SHADOW_UPDATE);
+    CShadows::UpdateStaticShadows();
+    PerfMonitorEndScenePart(PERF_SCENE_PART_SHADOW_UPDATE);
   }
 
   PerfMonitorBeginPhase(PERF_PHASE_MENU);

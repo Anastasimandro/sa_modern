@@ -491,9 +491,19 @@ double AvgUsMs(uint64_t totalUs, int frames) {
 }
 
 static const char *kScenePartNames[PERF_SCENE_PART_COUNT] = {
-    "prep",   "world",     "entities",  "fading",    "effects",
-    "postfx", "construct", "prerender", "fade_ents", "alpha_edges",
-    "roads",  "water",     "shadows",   "plants"};
+    "prep",           "world",
+    "entities",       "fading",
+    "effects",        "postfx",
+    "construct",      "prerender",
+    "fade_ents",      "alpha_edges",
+    "roads",          "water",
+    "shadows",        "plants",
+    "shadow_update",  "shadow_static",
+    "shadow_stored",  "shadow_stencil",
+    "construct_occ",  "construct_scan",
+    "construct_lods", "construct_stream",
+    "prerender_lods", "prerender_vis",
+    "building_cb"};
 static const char *kD3DCallNames[PERF_D3D_COUNT] = {
     "draw_indexed", "draw",        "draw_up",   "texture",
     "render_state", "tex_stage",   "sampler",   "stream",

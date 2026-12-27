@@ -577,6 +577,7 @@ void CCustomBuildingPipeline::CustomPipeRenderCB(RwResEntry *repEntry,
   // lifetimes (frame log) but leaves object's argument slot to itself, so the
   // mesh loop's temporaries need a slot of their own (sub esp, 8 for push ecx)
   RpAtomic *atomic = (RpAtomic *)object;
+  PerfMonitorBeginScenePart(PERF_SCENE_PART_BUILDING_CB);
   const RwMatrix *ltm = RwFrameGetLTM(RpAtomicGetFrame(atomic));
   _rwD3D9EnableClippingIfNeeded(atomic, type);
 
@@ -722,6 +723,7 @@ void CCustomBuildingPipeline::CustomPipeRenderCB(RwResEntry *repEntry,
   RwD3D9SetTextureStageState(1, D3DTSS_ALPHAOP, D3DTOP_DISABLE);
   RwD3D9SetTextureStageState(1, D3DTSS_TEXCOORDINDEX, 1);
   RwD3D9SetTextureStageState(1, D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_DISABLE);
+  PerfMonitorEndScenePart(PERF_SCENE_PART_BUILDING_CB);
 }
 
 RxPipeline *CCustomBuildingPipeline::CreateCustomObjPipe() {
