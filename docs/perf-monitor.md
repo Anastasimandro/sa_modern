@@ -54,13 +54,20 @@ $env:GTASA_PERF_DEEP = "1"         # deep diagnostics (optional, slower)
   overall category averages and lists the twelve `D3DRENDERSTATETYPE` ids
   changed most often per frame (`top_render_states`, as `[id, per_frame]`
   pairs).
-- Scene sub-phases (`scene_parts`, ms per frame): `prep`
-  (`ConstructRenderList` + `PreRender` + `ProcessPedsAfterPreRender` + shadow
-  update + mirror setup), `world` (Render Scale scene open through
-  `RenderScene`), `entities` (`CRenderer::RenderEverythingBarRoads` inside
-  `world`), `fading` (`CRenderer::RenderFadingInEntities` inside `world`),
-  `effects` (`RenderEffects`) and `postfx` (`CPostEffects::Render` inside
-  `effects`).
+- Scene sub-phases (`scene_parts`, ms per frame): `prep` (render-list
+  setup through mirror setup), with `construct` (`ConstructRenderList`) and
+  `prerender` (`PreRender` + peds-after-pre-render + shadow update); `world`
+  (Render Scale scene open through `RenderScene`), with `entities`
+  (`CRenderer::RenderEverythingBarRoads`), `fading`
+  (`CRenderer::RenderFadingInEntities`), `fade_ents`
+  (`CVisibilityPlugins::RenderFadingEntities`), `alpha_edges`
+  (`RenderAlphaEdges`), `roads` (`RenderRoads`), `water`
+  (`CWaterLevel::RenderWater`), `shadows` (static/stored/stencil shadows) and
+  `plants` (`CPlantMgr::Render`); `effects` (`RenderEffects`) with `postfx`
+  (`CPostEffects::Render`). `scene_part_draws` attributes every draw to the
+  innermost active part; `deep.scene_part_d3d_ms` attributes deep D3D call
+  time the same way. Nested parts include their children's time, the attributes
+  are exclusive.
 - Context: resolution, render scale, renderer name on Windows, game state,
   menu/cutscene/area flags, player and camera positions, game clock
   (`clock` with `h`/`m`), weather type/rain/fog, working set and private memory
