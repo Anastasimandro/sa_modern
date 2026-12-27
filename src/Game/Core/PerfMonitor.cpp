@@ -14,6 +14,7 @@
 #include "../Animation/CutsceneMgr.h"
 #include "../FrontEnd/Frontend.h"
 #include "../Peds/Ped.h"
+#include "../Peds/PlayerPed.h"
 #include "../Renderer/sprite2d.h"
 #include "../Renderer/weather.h"
 #include "../skeleton/skeleton.h"
