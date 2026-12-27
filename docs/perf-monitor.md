@@ -80,6 +80,13 @@ $env:GTASA_PERF_DEEP = "1"         # deep diagnostics (optional, slower)
 - `event` lines record game/menu/cutscene/area state changes and explicit
   markers from future optimizations.
 
+## Deep report
+
+`node tools/perf-deep-report.js <log.jsonl>` summarizes a deep run's world
+samples: scene sub-phases, time inside each D3D9 call kind, building
+atomics/meshes/textures/state buckets/repeated geometry, top render-state ids,
+entity culling counts and context. Pass `--all` to include menu/loading samples.
+
 ## Dashboard
 
 Open `tools/perf-dashboard.html` in a browser (works offline, no dependencies).
