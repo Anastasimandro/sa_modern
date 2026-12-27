@@ -524,7 +524,16 @@ static const char *kScenePartNames[PERF_SCENE_PART_COUNT] = {"prep",
                                                              "proc_world",
                                                              "proc_camera",
                                                              "pre_peds",
-                                                             "pre_rt_shadow"};
+                                                             "pre_rt_shadow",
+                                                             "proc_shadow_vol",
+                                                             "proc_bld_update",
+                                                             "proc_fx",
+                                                             "proc_water_pre",
+                                                             "proc_pad",
+                                                             "proc_pickups",
+                                                             "proc_carctrl",
+                                                             "rt_shadow_cam",
+                                                             "rt_shadow_post"};
 static const char *kD3DCallNames[PERF_D3D_COUNT] = {
     "draw_indexed", "draw",        "draw_up",   "texture",
     "render_state", "tex_stage",   "sampler",   "stream",

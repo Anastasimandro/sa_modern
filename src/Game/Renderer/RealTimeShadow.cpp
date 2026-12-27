@@ -1,6 +1,7 @@
 #include "RealTimeShadow.h"
 #include "../Animation/AnimManagerData.h"
 #include "../Core/Camera.h"
+#include "../Core/PerfMonitor.h"
 #include "../Core/Physical.h"
 #include "../Core/TimeCycle.h"
 #include "../Core/World.h"
@@ -813,6 +814,7 @@ RwTexture *CRealTimeShadow::Update() {
   } break;
   }
 
+  PerfMonitorBeginScenePart(PERF_SCENE_PART_RT_SHADOW_CAM);
   m_ShadowCamera.SetCenter(&m_ClumpWorldBoundingSphere.center);
 
   switch (m_rpObjectType) {
@@ -827,9 +829,11 @@ RwTexture *CRealTimeShadow::Update() {
     m_ShadowCamera.Update((RpAtomic *)m_pPhysical->GetRwObject());
     break;
   }
+  PerfMonitorEndScenePart(PERF_SCENE_PART_RT_SHADOW_CAM);
 
   RwRaster *shadowRaster = m_ShadowCamera.GetRwRenderRaster();
 
+  PerfMonitorBeginScenePart(PERF_SCENE_PART_RT_SHADOW_POST);
   if (m_bAAResample)
     shadowRaster = m_ResampleCamera.RasterResample(shadowRaster);
 
@@ -839,6 +843,7 @@ RwTexture *CRealTimeShadow::Update() {
 
   if (m_bGradientDistDisappear)
     g_realTimeShadowMan.m_IPCameraGradient.RasterGradient(shadowRaster);
+  PerfMonitorEndScenePart(PERF_SCENE_PART_RT_SHADOW_POST);
 
   return GetShadowRwTexture();
 }

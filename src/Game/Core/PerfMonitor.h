@@ -83,6 +83,15 @@ enum PerfMonitorScenePart {
   PERF_SCENE_PART_PROCESS_CAMERA,
   PERF_SCENE_PART_PRERENDER_PEDS,
   PERF_SCENE_PART_PRERENDER_RT_SHADOW,
+  PERF_SCENE_PART_PROC_SHADOW_VOLUMES,
+  PERF_SCENE_PART_PROC_BUILDING_UPDATE,
+  PERF_SCENE_PART_PROC_FX,
+  PERF_SCENE_PART_PROC_WATER_PRE,
+  PERF_SCENE_PART_PROC_PAD,
+  PERF_SCENE_PART_PROC_PICKUPS,
+  PERF_SCENE_PART_PROC_CARCTRL,
+  PERF_SCENE_PART_RT_SHADOW_CAM,
+  PERF_SCENE_PART_RT_SHADOW_POST,
   PERF_SCENE_PART_COUNT
 };
 
@@ -163,11 +172,17 @@ void PerfMonitorDeepRecordBuildingMesh(const void *texture, uint64_t stateHash,
 #ifdef __cplusplus
 class PerfScenePartScope {
   int part_;
+  bool active_;
 
 public:
-  explicit PerfScenePartScope(int part) : part_(part) {
-    PerfMonitorBeginScenePart(part_);
+  explicit PerfScenePartScope(int part)
+      : part_(part), active_(PerfMonitorEnabled != 0) {
+    if (active_)
+      PerfMonitorBeginScenePart(part_);
   }
-  ~PerfScenePartScope() { PerfMonitorEndScenePart(part_); }
+  ~PerfScenePartScope() {
+    if (active_)
+      PerfMonitorEndScenePart(part_);
+  }
 };
 #endif

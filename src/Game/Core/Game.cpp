@@ -545,7 +545,9 @@ void CGame::Process() {
   // CGame::Process
   gtasamf_embed_frame();
 
+  PerfMonitorBeginScenePart(PERF_SCENE_PART_PROC_PAD);
   CPad::UpdatePads();
+  PerfMonitorEndScenePart(PERF_SCENE_PART_PROC_PAD);
 
   g_LoadMonitor.BeginFrame();
 
@@ -639,7 +641,9 @@ void CGame::Process() {
     g_LoadMonitor.EndFrame();
 
     if (!CTimer::bSkipProcessThisFrame) {
+      PerfMonitorBeginScenePart(PERF_SCENE_PART_PROC_PICKUPS);
       CPickups::Update();
+      PerfMonitorEndScenePart(PERF_SCENE_PART_PROC_PICKUPS);
       CCarCtrl::PruneVehiclesOfInterest();
 
       CGarages::Update();
@@ -685,7 +689,9 @@ void CGame::Process() {
 
     CPlantMgr::Update(TheCamera.GetPosition());
 
+    PerfMonitorBeginScenePart(PERF_SCENE_PART_PROC_BUILDING_UPDATE);
     CCustomBuildingRenderer::Update();
+    PerfMonitorEndScenePart(PERF_SCENE_PART_PROC_BUILDING_UPDATE);
 
     CVector vecShadowDir(
         CTimeCycle::m_fShadowFrontX[CTimeCycle::m_CurrentStoredValue] *
@@ -695,18 +701,24 @@ void CGame::Process() {
         GAME_STENCIL_SHADOW_DIR_Z);
     SetStencilShadowLightDirection(vecShadowDir);
 
+    PerfMonitorBeginScenePart(PERF_SCENE_PART_PROC_SHADOW_VOLUMES);
     CStencilShadows__Process(TheCamera.GetPosition());
+    PerfMonitorEndScenePart(PERF_SCENE_PART_PROC_SHADOW_VOLUMES);
 
     if (CReplay::Mode != REPLAY_MODE_PLAYBACK) {
+      PerfMonitorBeginScenePart(PERF_SCENE_PART_PROC_CARCTRL);
       if (millisecondTimer < GAME_STREAMING_BUSY_TIME)
         CCarCtrl::GenerateRandomCars();
 
       CRoadBlocks::GenerateRoadBlocks();
       CCarCtrl::RemoveDistantCars();
       CCarCtrl::RemoveCarsIfThePoolGetsFull();
+      PerfMonitorEndScenePart(PERF_SCENE_PART_PROC_CARCTRL);
     }
 
+    PerfMonitorBeginScenePart(PERF_SCENE_PART_PROC_FX);
     g_fx.Update(TheCamera.m_pRwCamera, CTimer::GetTimeStepInSeconds());
+    PerfMonitorEndScenePart(PERF_SCENE_PART_PROC_FX);
 
     g_breakMan.Update(CTimer::ms_fTimeStep);
 
@@ -717,7 +729,9 @@ void CGame::Process() {
     g_waterCreatureMan.Update(CTimer::GetTimeStepInSeconds());
   }
 
+  PerfMonitorBeginScenePart(PERF_SCENE_PART_PROC_WATER_PRE);
   CWaterLevel::PreRenderWater();
+  PerfMonitorEndScenePart(PERF_SCENE_PART_PROC_WATER_PRE);
 }
 
 void CGame::GenerateTempPedAtStartOfNetworkGame() {}

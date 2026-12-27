@@ -945,41 +945,77 @@ static bool IsEntityBoxVisibleInCamera(const CEntity &entity,
   float minBottom = 0.0f, minTop = 0.0f;
   bool first = true;
 
+  // experimental/more-performance: the world and camera transforms are done
+  // inline here, with the simple transform's heading's cos/sin worked out once
+  // instead of once per corner (TransformPoint does that on every call) and
+  // the frustum normals hoisted out of the 8-corner loop. The arithmetic of
+  // each coordinate is the same expression order as TransformPoint/operator*.
+  const bool fullTransform = entity.m_pMat != nullptr;
+  const CMatrix *pEntityMat = entity.m_pMat;
+  const CSimpleTransform &transform = entity.m_transform;
+  float headingCos = 0.0f, headingSin = 0.0f;
+  float translateX = 0.0f, translateY = 0.0f, translateZ = 0.0f;
+  if (!fullTransform) {
+    headingCos = CMaths::Cos(transform.GetHeading());
+    headingSin = CMaths::Sin(transform.GetHeading());
+    translateX = transform.GetTranslate().x;
+    translateY = transform.GetTranslate().y;
+    translateZ = transform.GetTranslate().z;
+  }
+  const float leftX = camera.GetLeftFrustumNormal().x;
+  const float leftY = camera.GetLeftFrustumNormal().y;
+  const float rightX = camera.GetRightFrustumNormal().x;
+  const float rightY = camera.GetRightFrustumNormal().y;
+  const float bottomY = camera.GetBottomFrustumNormal().y;
+  const float bottomZ = camera.GetBottomFrustumNormal().z;
+  const float topY = camera.GetTopFrustumNormal().y;
+  const float topZ = camera.GetTopFrustumNormal().z;
+
   for (int32 i = 0; i < 8; i++) {
-    CVector local((i & 1) ? boxMax.x : boxMin.x, (i & 2) ? boxMax.y : boxMin.y,
-                  (i & 4) ? boxMax.z : boxMin.z);
-    CVector world = entity.TransformIntoWorldSpace(local);
-    CVector cam = inverse * world;
+    const float localX = (i & 1) ? boxMax.x : boxMin.x;
+    const float localY = (i & 2) ? boxMax.y : boxMin.y;
+    const float localZ = (i & 4) ? boxMax.z : boxMin.z;
+    float worldX, worldY, worldZ;
+    if (fullTransform) {
+      worldX = pEntityMat->xx * localX + pEntityMat->xy * localY +
+               pEntityMat->xz * localZ + pEntityMat->tx;
+      worldY = pEntityMat->yx * localX + pEntityMat->yy * localY +
+               pEntityMat->yz * localZ + pEntityMat->ty;
+      worldZ = pEntityMat->zx * localX + pEntityMat->zy * localY +
+               pEntityMat->zz * localZ + pEntityMat->tz;
+    } else {
+      worldX = headingCos * localX - headingSin * localY + translateX;
+      worldY = headingSin * localX + headingCos * localY + translateY;
+      worldZ = localZ + translateZ;
+    }
+    const float camX = inverse.xx * worldX + inverse.xy * worldY +
+                       inverse.xz * worldZ + inverse.tx;
+    const float camY = inverse.yx * worldX + inverse.yy * worldY +
+                       inverse.yz * worldZ + inverse.ty;
+    const float camZ = inverse.zx * worldX + inverse.zy * worldY +
+                       inverse.zz * worldZ + inverse.tz;
 
     if (first) {
-      minY = maxY = cam.y;
-      minLeft = cam.x * camera.GetLeftFrustumNormal().x +
-                cam.y * camera.GetLeftFrustumNormal().y;
-      minRight = cam.x * camera.GetRightFrustumNormal().x +
-                 cam.y * camera.GetRightFrustumNormal().y;
-      minBottom = cam.y * camera.GetBottomFrustumNormal().y +
-                  cam.z * camera.GetBottomFrustumNormal().z;
-      minTop = cam.y * camera.GetTopFrustumNormal().y +
-               cam.z * camera.GetTopFrustumNormal().z;
+      minY = maxY = camY;
+      minLeft = camX * leftX + camY * leftY;
+      minRight = camX * rightX + camY * rightY;
+      minBottom = camY * bottomY + camZ * bottomZ;
+      minTop = camY * topY + camZ * topZ;
       first = false;
       continue;
     }
 
-    if (cam.y < minY) {
-      minY = cam.y;
+    if (camY < minY) {
+      minY = camY;
     }
-    if (cam.y > maxY) {
-      maxY = cam.y;
+    if (camY > maxY) {
+      maxY = camY;
     }
 
-    const float left = cam.x * camera.GetLeftFrustumNormal().x +
-                       cam.y * camera.GetLeftFrustumNormal().y;
-    const float right = cam.x * camera.GetRightFrustumNormal().x +
-                        cam.y * camera.GetRightFrustumNormal().y;
-    const float bottom = cam.y * camera.GetBottomFrustumNormal().y +
-                         cam.z * camera.GetBottomFrustumNormal().z;
-    const float top = cam.y * camera.GetTopFrustumNormal().y +
-                      cam.z * camera.GetTopFrustumNormal().z;
+    const float left = camX * leftX + camY * leftY;
+    const float right = camX * rightX + camY * rightY;
+    const float bottom = camY * bottomY + camZ * bottomZ;
+    const float top = camY * topY + camZ * topZ;
 
     if (left < minLeft) {
       minLeft = left;
