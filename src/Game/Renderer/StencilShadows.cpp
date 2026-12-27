@@ -21,6 +21,9 @@
 #endif
 #include <rpworld.h>
 #include <rwcore.h>
+#ifndef PLATFORM_LINUX
+#include <d3d9.h>
+#endif
 
 #include "../Collision/ColModel.h"
 #include "../Collision/ColPoint.h"
@@ -857,6 +860,110 @@ void ShutdownStencilShadows() // real name unknown: named from what it does (PC
   }
 }
 
+#ifndef PLATFORM_LINUX
+// experimental/more-performance: build the shadow volumes into one dynamic
+// vertex buffer once per frame and draw that same buffer in both stencil
+// passes, instead of rebuilding and re-uploading the Im3D vertices twice.
+// The positions and colour are identical to RenderStencilShadowVolumes'
+// (CRGBA(0, 0, 0, 255), XYZ + diffuse) and the Im3D submit node's state is
+// reproduced before the draws.
+struct StencilShadowDrawVertex {
+  float x, y, z;
+  RwUInt32 color;
+};
+
+static bool RenderStencilShadowVolumesCached() {
+  RwUInt32 totalVertices = 0;
+
+  for (CStencilShadowObject *pObject = pStencilShadowObjects; pObject;
+       pObject = pObject->m_pNext) {
+    if (pObject->m_nNumVertices > 0)
+      totalVertices += (RwUInt32)((pObject->m_nNumVertices / 3) * 3);
+  }
+
+  RwRenderStateSet(rwRENDERSTATESTENCILZFAIL, (void *)rwSTENCILOPERATIONINCR);
+  RwRenderStateSet(rwRENDERSTATECULLMODE, (void *)rwCULLMODECULLFRONT);
+
+  if (totalVertices == 0) {
+    RwRenderStateSet(rwRENDERSTATESTENCILZFAIL, (void *)rwSTENCILOPERATIONDECR);
+    RwRenderStateSet(rwRENDERSTATECULLMODE, (void *)rwCULLMODECULLBACK);
+    return true;
+  }
+
+  // Non-indexed DrawPrimitive's safe vertex range; very large sets use the
+  // original chunked Im3D path instead.
+  if (totalVertices > 60000)
+    return false;
+
+  void *vertexBuffer = nullptr;
+  void *lockedVertices = nullptr;
+  RwUInt32 baseVertex = 0;
+
+  if (!RwD3D9DynamicVertexBufferLock(sizeof(StencilShadowDrawVertex),
+                                     totalVertices, &vertexBuffer,
+                                     &lockedVertices, &baseVertex))
+    return false;
+
+  StencilShadowDrawVertex *pDst = (StencilShadowDrawVertex *)lockedVertices;
+  const RwUInt32 color = 0xFF000000u; // CRGBA(0, 0, 0, 255)
+
+  for (CStencilShadowObject *pObject = pStencilShadowObjects; pObject;
+       pObject = pObject->m_pNext) {
+    const Int32 numVertices = (pObject->m_nNumVertices / 3) * 3;
+    const CVector *pSrc = pObject->m_pVertices;
+
+    for (Int32 i = 0; i < numVertices; i++) {
+      pDst->x = pSrc[i].x;
+      pDst->y = pSrc[i].y;
+      pDst->z = pSrc[i].z;
+      pDst->color = color;
+      pDst++;
+    }
+  }
+
+  RwD3D9DynamicVertexBufferUnlock(vertexBuffer);
+
+  // The D3D9 Im3D submit node's state for RwIm3DTransform with ltm = NULL and
+  // no texture coordinates (VertexDeclIm3DNoTex). The stage 0 op selects the
+  // diffuse colour because the texture raster is NULL.
+  RwD3D9SetTransformWorld(nullptr);
+  RwD3D9SetRenderState(D3DRS_LIGHTING, FALSE);
+  RwD3D9SetRenderState(D3DRS_NORMALIZENORMALS, FALSE);
+  RwD3D9SetRenderState(D3DRS_CLIPPING, TRUE);
+  RwD3D9SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG2);
+  RwD3D9SetTextureStageState(0, D3DTSS_COLORARG2, D3DTA_DIFFUSE);
+  RwD3D9SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG2);
+  RwD3D9SetTextureStageState(0, D3DTSS_ALPHAARG2, D3DTA_DIFFUSE);
+  RwD3D9SetFVF(D3DFVF_XYZ | D3DFVF_DIFFUSE);
+  RwD3D9SetVertexShader(nullptr);
+  RwD3D9SetPixelShader(nullptr);
+  RwD3D9SetStreamSource(0, vertexBuffer, 0, sizeof(StencilShadowDrawVertex));
+
+  const RwUInt32 chunkVertices = 24000; // multiple of 3
+
+  for (RwUInt32 start = 0; start < totalVertices; start += chunkVertices) {
+    RwUInt32 count = totalVertices - start;
+    if (count > chunkVertices)
+      count = chunkVertices;
+    RwD3D9DrawPrimitive(D3DPT_TRIANGLELIST, baseVertex + start, count / 3);
+    PerfMonitorCountDrawKind(PERF_DRAW_IM3D);
+  }
+
+  RwRenderStateSet(rwRENDERSTATESTENCILZFAIL, (void *)rwSTENCILOPERATIONDECR);
+  RwRenderStateSet(rwRENDERSTATECULLMODE, (void *)rwCULLMODECULLBACK);
+
+  for (RwUInt32 start = 0; start < totalVertices; start += chunkVertices) {
+    RwUInt32 count = totalVertices - start;
+    if (count > chunkVertices)
+      count = chunkVertices;
+    RwD3D9DrawPrimitive(D3DPT_TRIANGLELIST, baseVertex + start, count / 3);
+    PerfMonitorCountDrawKind(PERF_DRAW_IM3D);
+  }
+
+  return true;
+}
+#endif
+
 /* Renders the shadows: the volumes into the stencil buffer, front faces
    counting up and back faces down, then a darkening rectangle over the screen
    wherever the count isn't zero */
@@ -885,12 +992,17 @@ bool RenderStencilShadows() // real name unknown: named from what it does (PC
   RwRenderStateSet(rwRENDERSTATESTENCILPASS, (void *)rwSTENCILOPERATIONKEEP);
   RwRenderStateSet(rwRENDERSTATESTENCILFUNCTIONREF, (void *)nullptr);
   RwRenderStateSet(rwRENDERSTATEZTESTENABLE, (void *)TRUE);
-  RwRenderStateSet(rwRENDERSTATESTENCILZFAIL, (void *)rwSTENCILOPERATIONINCR);
-  RwRenderStateSet(rwRENDERSTATECULLMODE, (void *)rwCULLMODECULLFRONT);
-  RenderStencilShadowVolumes(CRGBA(0, 0, 0, 255));
-  RwRenderStateSet(rwRENDERSTATESTENCILZFAIL, (void *)rwSTENCILOPERATIONDECR);
-  RwRenderStateSet(rwRENDERSTATECULLMODE, (void *)rwCULLMODECULLBACK);
-  RenderStencilShadowVolumes(CRGBA(0, 0, 0, 255));
+#ifndef PLATFORM_LINUX
+  if (!RenderStencilShadowVolumesCached())
+#endif
+  {
+    RwRenderStateSet(rwRENDERSTATESTENCILZFAIL, (void *)rwSTENCILOPERATIONINCR);
+    RwRenderStateSet(rwRENDERSTATECULLMODE, (void *)rwCULLMODECULLFRONT);
+    RenderStencilShadowVolumes(CRGBA(0, 0, 0, 255));
+    RwRenderStateSet(rwRENDERSTATESTENCILZFAIL, (void *)rwSTENCILOPERATIONDECR);
+    RwRenderStateSet(rwRENDERSTATECULLMODE, (void *)rwCULLMODECULLBACK);
+    RenderStencilShadowVolumes(CRGBA(0, 0, 0, 255));
+  }
   RwRenderStateSet(rwRENDERSTATEVERTEXALPHAENABLE, (void *)FALSE);
   RwRenderStateSet(rwRENDERSTATEZWRITEENABLE, (void *)TRUE);
   RwRenderStateSet(rwRENDERSTATEZTESTENABLE, (void *)TRUE);
