@@ -4,7 +4,8 @@
 
 #include "../../RenderWare/driver/d3d9/D3D9pipe.h"
 #include "../../RenderWare/driver/d3d9/d3d9rendst.h"
-#include "../../RenderWare/driver/d3d9/nodeD3D9AtomicAllInOne.h"
+
+extern "C" void _rwD3D9AtomicDefaultLightingCallback(void *object);
 #include "../Core/Entity.h"
 #include "../Core/PerfMonitor.h"
 #include "../ModelInfo/AtomicModelInfo.h"
