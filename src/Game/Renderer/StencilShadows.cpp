@@ -291,26 +291,84 @@ bool InitStencilShadows() {
   return true;
 }
 
+// experimental/more-performance: an open-addressed set of the silhouette
+// edges, replacing the linear scan through the edge array (which was O(E) for
+// every triangle edge). The same swap-with-last removal keeps the edge array
+// in exactly the order the linear scan produced.
+#define STENCIL_EDGE_TABLE_SIZE 32768
+#define STENCIL_EDGE_TABLE_MASK (STENCIL_EDGE_TABLE_SIZE - 1)
+static RwUInt32 aStencilEdgeKeys[STENCIL_EDGE_TABLE_SIZE];
+static RwUInt32 aStencilEdgeStamps[STENCIL_EDGE_TABLE_SIZE];
+static Int32 aStencilEdgeIndices[STENCIL_EDGE_TABLE_SIZE];
+static RwUInt32 nStencilEdgeStamp;
+
+static void ResetStencilShadowEdgeTable() {
+  nStencilEdgeStamp++;
+  if (nStencilEdgeStamp == 0) {
+    for (Int32 i = 0; i < STENCIL_EDGE_TABLE_SIZE; i++)
+      aStencilEdgeStamps[i] = 0;
+    nStencilEdgeStamp = 1;
+  }
+}
+
+static inline RwUInt32 StencilEdgeKey(UInt16 a, UInt16 b) {
+  const UInt16 lo = a < b ? a : b;
+  const UInt16 hi = a < b ? b : a;
+  return ((RwUInt32)lo << 16) | hi;
+}
+
+static inline RwUInt32 StencilEdgeHash(RwUInt32 key) {
+  return (key * 2654435761u) >> 17;
+}
+
 /* Adds edge a-b to the silhouette, or takes it out if it's there already: an
    edge two triangles facing the light share isn't on it */
 // real name unknown: named from what it does (PC only): adds or takes out a
 // silhouette edge (was sub_70fa70)
 static void AddStencilShadowEdge(CStencilShadowEdge *pEdges, UInt16 *pNumEdges,
                                  UInt16 a, UInt16 b) {
-  for (Int32 i = 0; i < *pNumEdges; i++) {
-    if ((pEdges[i].m_nVertex1 == a && pEdges[i].m_nVertex2 == b) ||
-        (pEdges[i].m_nVertex1 == b && pEdges[i].m_nVertex2 == a)) {
-      if (*pNumEdges > 1) {
-        pEdges[i].m_nVertex1 = pEdges[*pNumEdges - 1].m_nVertex1;
-        pEdges[i].m_nVertex2 = pEdges[*pNumEdges - 1].m_nVertex2;
-      }
-      (*pNumEdges)--;
+  const RwUInt32 key = StencilEdgeKey(a, b);
+  RwUInt32 slot = StencilEdgeHash(key);
+  RwUInt32 firstDeleted = STENCIL_EDGE_TABLE_SIZE;
+  for (;;) {
+    if (aStencilEdgeStamps[slot] != nStencilEdgeStamp) {
+      if (firstDeleted != STENCIL_EDGE_TABLE_SIZE)
+        slot = firstDeleted;
+      aStencilEdgeStamps[slot] = nStencilEdgeStamp;
+      aStencilEdgeKeys[slot] = key;
+      aStencilEdgeIndices[slot] = (Int32)*pNumEdges;
+      pEdges[*pNumEdges].m_nVertex1 = a;
+      pEdges[*pNumEdges].m_nVertex2 = b;
+      (*pNumEdges)++;
       return;
     }
+    const RwUInt32 storedKey = aStencilEdgeKeys[slot];
+    if (storedKey == key) {
+      const Int32 found = aStencilEdgeIndices[slot];
+      const Int32 last = (Int32)*pNumEdges - 1;
+      aStencilEdgeKeys[slot] = 0xFFFFFFFFu; // deleted tombstone
+      if (last > 0) {
+        if (found != last) {
+          const UInt16 lastA = pEdges[last].m_nVertex1;
+          const UInt16 lastB = pEdges[last].m_nVertex2;
+          const RwUInt32 lastKey = StencilEdgeKey(lastA, lastB);
+          RwUInt32 lastSlot = StencilEdgeHash(lastKey);
+          while (aStencilEdgeStamps[lastSlot] != nStencilEdgeStamp ||
+                 aStencilEdgeKeys[lastSlot] != lastKey)
+            lastSlot = (lastSlot + 1) & STENCIL_EDGE_TABLE_MASK;
+          aStencilEdgeIndices[lastSlot] = found;
+          pEdges[found] = pEdges[last];
+        }
+        *pNumEdges = (UInt16)last;
+      } else {
+        *pNumEdges = 0;
+      }
+      return;
+    }
+    if (storedKey == 0xFFFFFFFFu && firstDeleted == STENCIL_EDGE_TABLE_SIZE)
+      firstDeleted = slot;
+    slot = (slot + 1) & STENCIL_EDGE_TABLE_MASK;
   }
-  pEdges[*pNumEdges].m_nVertex1 = a;
-  pEdges[*pNumEdges].m_nVertex2 = b;
-  (*pNumEdges)++;
 }
 
 /* Builds a vehicle's shadow volume from its collision model's shadow mesh: the
@@ -388,6 +446,7 @@ bool BuildVehicleStencilShadowVolume(CStencilShadowObject *pObject,
   CStencilShadowEdge *pEdges = pStencilShadowEdges;
   UInt16 numEdges;
 
+  ResetStencilShadowEdgeTable();
   pObject->m_nNumVertices = 0;
   numEdges = 0;
   CVector *pPointsIn = pointIn;
@@ -703,6 +762,7 @@ bool someShittyCrash_afterCarBlownUp(CStencilShadowObject *pObject,
   CStencilShadowEdge *pEdges = pStencilShadowEdges;
   UInt16 numEdges;
 
+  ResetStencilShadowEdgeTable();
   pObject->m_nNumVertices = 0;
   numEdges = 0;
   CVector *pPointsIn = pointIn;
