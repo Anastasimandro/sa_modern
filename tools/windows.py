@@ -136,6 +136,9 @@ class Toolchain:
         line += [f"/I{folder}" for folder in options.includes]
         line += [f"/FI{path}" for path in options.forced]
         line += options.extra
+        if self.arch == "x64":
+            # /GL codegen can find unreachable code /we4702 didn't at /O2
+            line.append("/wd4702")
         if self.arch == "x86":
             line.append("/arch:SSE2")
         return line + [f"/Fo{target}", source]
