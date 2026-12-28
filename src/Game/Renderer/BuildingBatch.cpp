@@ -4,8 +4,6 @@
 
 #include "../../RenderWare/driver/d3d9/D3D9pipe.h"
 #include "../../RenderWare/driver/d3d9/d3d9rendst.h"
-
-extern "C" void _rwD3D9AtomicDefaultLightingCallback(void *object);
 #include "../Control/tag.h"
 #include "../Core/Entity.h"
 #include "../Core/ModelIds.h"
@@ -19,6 +17,8 @@ extern "C" void _rwD3D9AtomicDefaultLightingCallback(void *object);
 #include "../Pipes/MBR/CustomBuildingPipeline.h"
 #include "../Pipes/MBR/CustomPipelinesCommon.h"
 #include "../RwStuff/PipelinePlugin.h"
+
+extern "C" void _rwD3D9AtomicDefaultLightingCallback(void *object);
 
 #include "../RwStuff/TexturePool.h"
 #include <d3d9.h>
@@ -35,7 +35,11 @@ namespace {
 
 const int kMaxSkipMeshes = 64;
 const uint32 kMaxChunkVertices = 65535;
-const uint32 kMaxCacheBytes = 64u * 1024u * 1024u;
+const uint32 kVertexStride = 36; // pos 12 + normal 12 + color 4 + uv 8
+const uint16 kOffNormal = 12;
+const uint16 kOffPrelit = 24;
+const uint16 kOffTex = 28;
+const uint32 kPruneCycles = 240;
 
 struct MeshId {
   uint32 cacheId;
@@ -51,29 +55,24 @@ struct StateKey {
   uint32 diffuseBits;
   uint32 specularBits;
   uint32 flags;
-  uint32 numTexCoords;
-  uint64_t slot;
 
   bool operator==(const StateKey &o) const {
     return texture == o.texture && color == o.color &&
            ambientBits == o.ambientBits && diffuseBits == o.diffuseBits &&
-           specularBits == o.specularBits && flags == o.flags &&
-           numTexCoords == o.numTexCoords && slot == o.slot;
+           specularBits == o.specularBits && flags == o.flags;
   }
 };
 
 struct StateKeyHash {
   size_t operator()(const StateKey &k) const {
     uint64_t h = 1469598103934665603ULL;
-    const uint64_t words[8] = {(uint64_t)(uintptr_t)k.texture,
+    const uint64_t words[6] = {(uint64_t)(uintptr_t)k.texture,
                                k.color,
                                k.ambientBits,
                                k.diffuseBits,
                                k.specularBits,
-                               k.flags,
-                               k.numTexCoords,
-                               k.slot};
-    for (int i = 0; i < 8; i++) {
+                               k.flags};
+    for (int i = 0; i < 6; i++) {
       h ^= words[i];
       h *= 1099511628211ULL;
     }
@@ -88,20 +87,12 @@ struct AtomicCache {
   uint32 geomFlags;
   uint32 geomNumVerts;
   uint32 geomNumTris;
-  uint32 meshHeaderSerial;
-  uint8 numTexCoords;
   uint8 useDec3N;
-  uint8 hasNormals;
-  uint8 hasPrelit;
   uint8 anyOpaque;
   uint8 allOpaque;
   uint8 validMesh;
   uint8 unsupported;
   uint8 cacheReject;
-  uint32 stride;
-  uint16 offNormal;
-  uint16 offPrelit;
-  uint16 offTex;
   uint32 id;
   uint32 version;
   uint32 lastUsedCycle;
@@ -127,16 +118,31 @@ struct DrawChunk {
   uint32 indexCount;
 };
 
+// Gather bucket: persistent per material state, holds this run's meshes.
 struct Bucket {
   StateKey key;
   RpMaterial *material;
   uint32 flags;
-  uint32 stride;
   uint32 lastUsedCycle;
   uint32 touchedCycle;
   std::vector<MeshRef> refs;
   std::vector<MeshId> ids;
+};
+
+struct RunBucket {
+  uint32 meshCount;
+  uint32 chunkStart;
+  uint32 chunkCount;
+};
+
+// Cached merged geometry for one contiguous run of queued entities.
+struct RunCache {
+  uint64_t runKey;
+  uint32 lastUsedCycle;
+  uint32 meshCount;
+  uint64_t builtStateHash;
   std::vector<MeshId> builtIds;
+  std::vector<RunBucket> buckets;
   std::vector<DrawChunk> chunks;
   void *vb;
   uint32 vbOffset;
@@ -146,31 +152,20 @@ struct Bucket {
   uint32 ibCapIndices;
 };
 
-struct DeclEntry {
-  uint32 flags;
-  uint32 numTexCoords;
-  void *decl;
-};
-
 std::unordered_map<RpAtomic *, AtomicCache *> g_atomicCaches;
 std::unordered_map<RpGeometry *, uint32> g_geomPrelitEpoch;
 std::unordered_map<StateKey, Bucket *, StateKeyHash> g_buckets;
+std::unordered_map<uint64_t, RunCache *> g_runs;
 std::vector<Bucket *> g_frameBuckets;
-std::vector<AtomicCache *> g_frameCaches;
 std::vector<CEntity *> g_frameEntities;
-std::vector<uint32> g_scratchChunkBase;
-std::vector<uint32> g_scratchChunkStart;
-DeclEntry g_decls[32];
-int g_numDecls = 0;
-
-RpAtomic *g_skipAtomic = nullptr;
-uint64 g_skipMask = 0;
-bool g_skipActive = false;
+std::vector<MeshId> g_compareIds;
+std::vector<uint32> g_scratchRefChunkBase;
+std::vector<uint32> g_scratchRefVbStart;
+void *g_canonDecl = nullptr;
 void *g_lastDevice = nullptr;
+uint64 g_runKey = 0;
 uint32 g_cycleStamp = 1;
-uint64_t g_runKey = 0;
 uint32 g_nextCacheId = 1;
-uint64 g_cacheBytes = 0;
 int g_toggle = -1;
 
 inline bool FloatBitsEqual(float a, float b) {
@@ -194,8 +189,6 @@ bool MatrixSame(const RwMatrix &a, const RwMatrix &b) {
 bool MatrixNeedsNormalize(const RwMatrix *m) {
   if (rwMatrixTestFlags(m, rwMATRIXTYPENORMAL | rwMATRIXINTERNALIDENTITY))
     return false;
-  // Same test nodeD3D9AtomicAllInOne.c makes before setting
-  // D3DRS_NORMALIZENORMALS, including its float-bit comparisons.
   const RwReal minScale = 0.9f;
   const RwReal maxScale = 1.1f;
   RwInt32 minBits, maxBits;
@@ -263,73 +256,39 @@ bool AtomicHasLocalLight(RpAtomic *atomic) {
   return false;
 }
 
-void ComputeLayout(AtomicCache *ac, uint32 geomFlags, int numTexCoords) {
-  uint32 stride = sizeof(RwV3d);
-  ac->hasNormals = 0;
-  ac->hasPrelit = 0;
-  ac->offNormal = 0;
-  ac->offPrelit = 0;
-  if (geomFlags & rpGEOMETRYNORMALS) {
-    ac->hasNormals = 1;
-    ac->offNormal = (uint16)stride;
-    stride += sizeof(RwV3d);
-  }
-  if (geomFlags & rpGEOMETRYPRELIT) {
-    ac->hasPrelit = 1;
-    ac->offPrelit = (uint16)stride;
-    stride += sizeof(uint32);
-  }
-  ac->offTex = (uint16)stride;
-  stride += (uint32)numTexCoords * sizeof(RwTexCoords);
-  ac->stride = stride;
-}
-
 void BuildWorldVerts(AtomicCache *ac, RpGeometry *geometry,
                      const RwMatrix *ltm) {
   const int numVerts = geometry->numVertices;
-  const uint32 flags = geometry->flags;
-  const int numTexCoords = geometry->numTexCoordSets;
-  ac->verts.resize((size_t)numVerts * ac->stride);
+  ac->verts.resize((size_t)numVerts * kVertexStride);
   const RwV3d *pos = geometry->morphTarget[0].verts;
-  const RwV3d *nrm =
-      (flags & rpGEOMETRYNORMALS) ? geometry->morphTarget[0].normals : nullptr;
-  const RwRGBA *prelit =
-      (flags & rpGEOMETRYPRELIT) ? geometry->preLitLum : nullptr;
+  const RwV3d *nrm = geometry->morphTarget[0].normals;
+  const RwRGBA *prelit = geometry->preLitLum;
   const int quantize = ac->useDec3N;
   for (int i = 0; i < numVerts; i++) {
-    uint8 *dst = ac->verts.data() + (size_t)i * ac->stride;
+    uint8 *dst = ac->verts.data() + (size_t)i * kVertexStride;
     RwV3d worldPos;
     RwV3dTransformPoint(&worldPos, &pos[i], ltm);
     memcpy(dst, &worldPos, sizeof(worldPos));
-    if (nrm != nullptr) {
-      RwV3d n = nrm[i];
-      if (quantize) {
-        n.x = QuantizeDec3N(n.x);
-        n.y = QuantizeDec3N(n.y);
-        n.z = QuantizeDec3N(n.z);
-      }
-      RwV3d worldNormal;
-      RwV3dTransformVector(&worldNormal, &n, ltm);
-      memcpy(dst + ac->offNormal, &worldNormal, sizeof(worldNormal));
+    RwV3d n = nrm[i];
+    if (quantize) {
+      n.x = QuantizeDec3N(n.x);
+      n.y = QuantizeDec3N(n.y);
+      n.z = QuantizeDec3N(n.z);
     }
-    if (prelit != nullptr) {
-      uint32 color = D3DCOLOR_ARGB(prelit[i].alpha, prelit[i].red,
-                                   prelit[i].green, prelit[i].blue);
-      memcpy(dst + ac->offPrelit, &color, sizeof(color));
-    }
-    for (int s = 0; s < numTexCoords; s++) {
-      memcpy(dst + ac->offTex + (uint32)s * sizeof(RwTexCoords),
-             &geometry->texCoords[s][i], sizeof(RwTexCoords));
-    }
+    RwV3d worldNormal;
+    RwV3dTransformVector(&worldNormal, &n, ltm);
+    memcpy(dst + kOffNormal, &worldNormal, sizeof(worldNormal));
+    uint32 color = D3DCOLOR_ARGB(prelit[i].alpha, prelit[i].red,
+                                 prelit[i].green, prelit[i].blue);
+    memcpy(dst + kOffPrelit, &color, sizeof(color));
+    memcpy(dst + kOffTex, &geometry->texCoords[0][i], sizeof(RwTexCoords));
   }
 }
 
 void RefreshPrelit(AtomicCache *ac, RpGeometry *geometry) {
-  if (!ac->hasPrelit || geometry->preLitLum == nullptr)
-    return;
   const RwRGBA *prelit = geometry->preLitLum;
   for (int i = 0; i < geometry->numVertices; i++) {
-    uint8 *dst = ac->verts.data() + (size_t)i * ac->stride + ac->offPrelit;
+    uint8 *dst = ac->verts.data() + (size_t)i * kVertexStride + kOffPrelit;
     uint32 color = D3DCOLOR_ARGB(prelit[i].alpha, prelit[i].red,
                                  prelit[i].green, prelit[i].blue);
     memcpy(dst, &color, sizeof(color));
@@ -337,8 +296,7 @@ void RefreshPrelit(AtomicCache *ac, RpGeometry *geometry) {
 }
 
 bool FillCacheFromResEntry(AtomicCache *ac, RpGeometry *geometry,
-                           uint32 geomFlags, int numTexCoords,
-                           uint32 useDec3N) {
+                           uint32 geomFlags, uint32 useDec3N) {
   ac->cacheReject = 0;
   RpMeshHeader *meshHeader = geometry->mesh;
   if (meshHeader == nullptr || meshHeader->numMeshes == 0 ||
@@ -478,59 +436,57 @@ bool FillCacheFromResEntry(AtomicCache *ac, RpGeometry *geometry,
   ac->geomFlags = geomFlags;
   ac->geomNumVerts = (uint32)geometry->numVertices;
   ac->geomNumTris = (uint32)geometry->numTriangles;
-  ac->numTexCoords = (uint8)numTexCoords;
   ac->useDec3N = (uint8)useDec3N;
   ac->meshSerial = meshHeader->serialNum;
-  ac->meshHeaderSerial = hdr->serialNumber;
   ac->anyOpaque = any ? 1 : 0;
   ac->allOpaque = all ? 1 : 0;
-  ComputeLayout(ac, geomFlags, numTexCoords);
   ac->validMesh = 1;
   ac->unsupported = 0;
   ac->cacheReject = 0;
   return true;
 }
 
-void ReleaseBucketBuffers(Bucket *b) {
-  if (b->vb != nullptr) {
-    RwD3D9DestroyVertexBuffer(b->stride, b->vbCapBytes, b->vb, b->vbOffset);
-    b->vb = nullptr;
-    b->vbOffset = 0;
-    b->vbCapBytes = 0;
-    b->vbCapVerts = 0;
+void ReleaseRunBuffers(RunCache *run) {
+  if (run->vb != nullptr) {
+    RwD3D9DestroyVertexBuffer(kVertexStride, run->vbCapBytes, run->vb,
+                              run->vbOffset);
+    run->vb = nullptr;
+    run->vbOffset = 0;
+    run->vbCapBytes = 0;
+    run->vbCapVerts = 0;
   }
-  if (b->ib != nullptr) {
-    gtaD3D9IndexBufferDestroy((IDirect3DIndexBuffer9 *)b->ib);
-    b->ib = nullptr;
-    b->ibCapIndices = 0;
+  if (run->ib != nullptr) {
+    gtaD3D9IndexBufferDestroy((IDirect3DIndexBuffer9 *)run->ib);
+    run->ib = nullptr;
+    run->ibCapIndices = 0;
   }
-  b->chunks.clear();
+  run->chunks.clear();
+  run->buckets.clear();
+  run->builtIds.clear();
 }
 
-void ForgetBucketBuffers(Bucket *b) {
-  // Device changed: RenderWare already released the old resources.
-  b->vb = nullptr;
-  b->vbOffset = 0;
-  b->vbCapBytes = 0;
-  b->vbCapVerts = 0;
-  b->ib = nullptr;
-  b->ibCapIndices = 0;
-  b->chunks.clear();
-  b->builtIds.clear();
+void ForgetRunBuffers(RunCache *run) {
+  run->vb = nullptr;
+  run->vbOffset = 0;
+  run->vbCapBytes = 0;
+  run->vbCapVerts = 0;
+  run->ib = nullptr;
+  run->ibCapIndices = 0;
+  run->chunks.clear();
+  run->buckets.clear();
+  run->builtIds.clear();
 }
 
 void ClearDeviceStateOnChange() {
-  for (int i = 0; i < g_numDecls; i++)
-    g_decls[i].decl = nullptr;
-  g_numDecls = 0;
-  for (auto &it : g_buckets) {
-    ForgetBucketBuffers(it.second);
+  g_canonDecl = nullptr;
+  for (auto &it : g_runs) {
+    ForgetRunBuffers(it.second);
   }
 }
 
 AtomicCache *GetAtomicCache(RpAtomic *atomic, RpGeometry *geometry,
                             const RwMatrix *ltm, uint32 geomFlags,
-                            int numTexCoords, uint32 useDec3N, int *pReject) {
+                            uint32 useDec3N, int *pReject) {
   AtomicCache *ac = nullptr;
   auto it = g_atomicCaches.find(atomic);
   if (it != g_atomicCaches.end())
@@ -544,20 +500,12 @@ AtomicCache *GetAtomicCache(RpAtomic *atomic, RpGeometry *geometry,
     ac->geomFlags = 0;
     ac->geomNumVerts = 0;
     ac->geomNumTris = 0;
-    ac->meshHeaderSerial = 0;
-    ac->numTexCoords = 0;
     ac->useDec3N = 0;
-    ac->hasNormals = 0;
-    ac->hasPrelit = 0;
     ac->anyOpaque = 0;
     ac->allOpaque = 0;
     ac->validMesh = 0;
     ac->unsupported = 0;
     ac->cacheReject = 0;
-    ac->stride = 0;
-    ac->offNormal = 0;
-    ac->offPrelit = 0;
-    ac->offTex = 0;
     ac->id = g_nextCacheId++;
     ac->version = 1;
     ac->lastUsedCycle = g_cycleStamp;
@@ -573,8 +521,7 @@ AtomicCache *GetAtomicCache(RpAtomic *atomic, RpGeometry *geometry,
       ac->geometry == geometry && ac->geomFlags == geomFlags &&
       ac->geomNumVerts == (uint32)geometry->numVertices &&
       ac->geomNumTris == (uint32)geometry->numTriangles &&
-      ac->meshSerial == meshSerial && ac->numTexCoords == (uint8)numTexCoords &&
-      ac->useDec3N == (uint8)useDec3N;
+      ac->meshSerial == meshSerial && ac->useDec3N == (uint8)useDec3N;
   if (!sameGeom) {
     ac->geometry = geometry;
     ac->validMesh = 0;
@@ -586,7 +533,6 @@ AtomicCache *GetAtomicCache(RpAtomic *atomic, RpGeometry *geometry,
     ac->geomNumVerts = (uint32)geometry->numVertices;
     ac->geomNumTris = (uint32)geometry->numTriangles;
     ac->meshSerial = meshSerial;
-    ac->numTexCoords = (uint8)numTexCoords;
     ac->useDec3N = (uint8)useDec3N;
   } else if (ac->unsupported) {
     if (pReject != nullptr)
@@ -609,8 +555,7 @@ AtomicCache *GetAtomicCache(RpAtomic *atomic, RpGeometry *geometry,
   }
 
   if (!ac->validMesh) {
-    if (!FillCacheFromResEntry(ac, geometry, geomFlags, numTexCoords,
-                               useDec3N)) {
+    if (!FillCacheFromResEntry(ac, geometry, geomFlags, useDec3N)) {
       if (pReject != nullptr)
         *pReject = ac->cacheReject != 0 ? ac->cacheReject : 14;
       return nullptr;
@@ -636,213 +581,203 @@ AtomicCache *GetAtomicCache(RpAtomic *atomic, RpGeometry *geometry,
   return ac;
 }
 
-void *GetVertexDeclaration(uint32 flags, uint32 numTexCoords) {
-  flags &= rpGEOMETRYNORMALS | rpGEOMETRYPRELIT;
-  for (int i = 0; i < g_numDecls; i++) {
-    if (g_decls[i].flags == flags && g_decls[i].numTexCoords == numTexCoords)
-      return g_decls[i].decl;
+void *GetCanonicalDeclaration() {
+  if (g_canonDecl != nullptr)
+    return g_canonDecl;
+  D3DVERTEXELEMENT9 elements[5];
+  memset(elements, 0, sizeof(elements));
+  elements[0].Stream = 0;
+  elements[0].Offset = 0;
+  elements[0].Type = D3DDECLTYPE_FLOAT3;
+  elements[0].Method = D3DDECLMETHOD_DEFAULT;
+  elements[0].Usage = D3DDECLUSAGE_POSITION;
+  elements[0].UsageIndex = 0;
+  elements[1].Stream = 0;
+  elements[1].Offset = kOffNormal;
+  elements[1].Type = D3DDECLTYPE_FLOAT3;
+  elements[1].Method = D3DDECLMETHOD_DEFAULT;
+  elements[1].Usage = D3DDECLUSAGE_NORMAL;
+  elements[1].UsageIndex = 0;
+  elements[2].Stream = 0;
+  elements[2].Offset = kOffPrelit;
+  elements[2].Type = D3DDECLTYPE_D3DCOLOR;
+  elements[2].Method = D3DDECLMETHOD_DEFAULT;
+  elements[2].Usage = D3DDECLUSAGE_COLOR;
+  elements[2].UsageIndex = 0;
+  elements[3].Stream = 0;
+  elements[3].Offset = kOffTex;
+  elements[3].Type = D3DDECLTYPE_FLOAT2;
+  elements[3].Method = D3DDECLMETHOD_DEFAULT;
+  elements[3].Usage = D3DDECLUSAGE_TEXCOORD;
+  elements[3].UsageIndex = 0;
+  elements[4].Stream = 0xFF;
+  elements[4].Offset = 0;
+  elements[4].Type = D3DDECLTYPE_UNUSED;
+  elements[4].Method = 0;
+  elements[4].Usage = 0;
+  elements[4].UsageIndex = 0;
+  if (!RwD3D9CreateVertexDeclaration(elements, &g_canonDecl)) {
+    g_canonDecl = nullptr;
   }
-  D3DVERTEXELEMENT9 elements[16];
-  uint32 num = 0;
-  uint32 offset = 0;
-  elements[num].Stream = 0;
-  elements[num].Offset = 0;
-  elements[num].Type = D3DDECLTYPE_FLOAT3;
-  elements[num].Method = D3DDECLMETHOD_DEFAULT;
-  elements[num].Usage = D3DDECLUSAGE_POSITION;
-  elements[num].UsageIndex = 0;
-  num++;
-  offset += sizeof(RwV3d);
-  if (flags & rpGEOMETRYNORMALS) {
-    elements[num].Stream = 0;
-    elements[num].Offset = (WORD)offset;
-    elements[num].Type = D3DDECLTYPE_FLOAT3;
-    elements[num].Method = D3DDECLMETHOD_DEFAULT;
-    elements[num].Usage = D3DDECLUSAGE_NORMAL;
-    elements[num].UsageIndex = 0;
-    num++;
-    offset += sizeof(RwV3d);
-  }
-  if (flags & rpGEOMETRYPRELIT) {
-    elements[num].Stream = 0;
-    elements[num].Offset = (WORD)offset;
-    elements[num].Type = D3DDECLTYPE_D3DCOLOR;
-    elements[num].Method = D3DDECLMETHOD_DEFAULT;
-    elements[num].Usage = D3DDECLUSAGE_COLOR;
-    elements[num].UsageIndex = 0;
-    num++;
-    offset += sizeof(uint32);
-  }
-  for (uint32 i = 0; i < numTexCoords; i++) {
-    elements[num].Stream = 0;
-    elements[num].Offset = (WORD)offset;
-    elements[num].Type = D3DDECLTYPE_FLOAT2;
-    elements[num].Method = D3DDECLMETHOD_DEFAULT;
-    elements[num].Usage = D3DDECLUSAGE_TEXCOORD;
-    elements[num].UsageIndex = (BYTE)i;
-    num++;
-    offset += sizeof(RwTexCoords);
-  }
-  elements[num].Stream = 0xFF;
-  elements[num].Offset = 0;
-  elements[num].Type = D3DDECLTYPE_UNUSED;
-  elements[num].Method = 0;
-  elements[num].Usage = 0;
-  elements[num].UsageIndex = 0;
-  num++;
-  void *decl = nullptr;
-  if (!RwD3D9CreateVertexDeclaration(elements, &decl)) {
-    decl = nullptr;
-  }
-  if (g_numDecls < 32) {
-    g_decls[g_numDecls].flags = flags;
-    g_decls[g_numDecls].numTexCoords = numTexCoords;
-    g_decls[g_numDecls].decl = decl;
-    g_numDecls++;
-  }
-  return decl;
+  return g_canonDecl;
 }
 
-bool RebuildBucket(Bucket *b, uint64 *uploadedBytes) {
-  const uint32 stride = b->stride;
-  g_scratchChunkBase.clear();
-  g_scratchChunkStart.clear();
-  g_scratchChunkBase.reserve(b->refs.size());
-  g_scratchChunkStart.reserve(b->refs.size());
-  b->chunks.clear();
+bool RebuildRun(RunCache *run, uint64 *uploadedBytes) {
+  run->buckets.clear();
+  run->chunks.clear();
+  g_scratchRefChunkBase.clear();
+  g_scratchRefVbStart.clear();
   uint32 totalVerts = 0;
   uint32 totalIndices = 0;
-  uint32 chunkBase = 0;
-  uint32 chunkVerts = 0;
-  uint32 chunkStart = 0;
-  uint32 chunkIndices = 0;
-  for (size_t i = 0; i < b->refs.size(); i++) {
-    AtomicCache *ac = b->refs[i].cache;
-    const uint16 mi = b->refs[i].meshIndex;
-    const RxD3D9InstanceData &mesh = ac->meshes[mi];
-    const uint32 nv = mesh.numVertices;
-    const uint32 ni = ac->listCount[mi];
-    if (chunkVerts > 0 && chunkVerts + nv > kMaxChunkVertices) {
+  uint32 totalMeshes = 0;
+  for (size_t bi = 0; bi < g_frameBuckets.size(); bi++) {
+    Bucket *gb = g_frameBuckets[bi];
+    RunBucket rb;
+    rb.meshCount = (uint32)gb->refs.size();
+    rb.chunkStart = (uint32)run->chunks.size();
+    rb.chunkCount = 0;
+    totalMeshes += rb.meshCount;
+    uint32 chunkBase = totalVerts;
+    uint32 chunkVerts = 0;
+    uint32 chunkStart = totalIndices;
+    uint32 chunkIndices = 0;
+    for (size_t ri = 0; ri < gb->refs.size(); ri++) {
+      AtomicCache *ac = gb->refs[ri].cache;
+      const uint16 mi = gb->refs[ri].meshIndex;
+      const RxD3D9InstanceData &mesh = ac->meshes[mi];
+      const uint32 nv = mesh.numVertices;
+      const uint32 ni = ac->listCount[mi];
+      if (chunkVerts > 0 && chunkVerts + nv > kMaxChunkVertices) {
+        DrawChunk chunk;
+        chunk.baseVertex = chunkBase;
+        chunk.numVertices = chunkVerts;
+        chunk.startIndex = chunkStart;
+        chunk.indexCount = chunkIndices;
+        run->chunks.push_back(chunk);
+        chunkBase = totalVerts;
+        chunkVerts = 0;
+        chunkStart = totalIndices;
+        chunkIndices = 0;
+      }
+      g_scratchRefChunkBase.push_back(chunkBase);
+      g_scratchRefVbStart.push_back(totalVerts);
+      chunkVerts += nv;
+      chunkIndices += ni;
+      totalVerts += nv;
+      totalIndices += ni;
+    }
+    if (chunkVerts > 0) {
       DrawChunk chunk;
       chunk.baseVertex = chunkBase;
       chunk.numVertices = chunkVerts;
       chunk.startIndex = chunkStart;
       chunk.indexCount = chunkIndices;
-      b->chunks.push_back(chunk);
-      chunkBase = totalVerts;
-      chunkVerts = 0;
-      chunkStart = totalIndices;
-      chunkIndices = 0;
+      run->chunks.push_back(chunk);
     }
-    g_scratchChunkBase.push_back(chunkBase);
-    g_scratchChunkStart.push_back(totalVerts);
-    chunkVerts += nv;
-    chunkIndices += ni;
-    totalVerts += nv;
-    totalIndices += ni;
+    rb.chunkCount = (uint32)run->chunks.size() - rb.chunkStart;
+    run->buckets.push_back(rb);
   }
-  if (chunkVerts > 0) {
-    DrawChunk chunk;
-    chunk.baseVertex = chunkBase;
-    chunk.numVertices = chunkVerts;
-    chunk.startIndex = chunkStart;
-    chunk.indexCount = chunkIndices;
-    b->chunks.push_back(chunk);
-  }
+  run->meshCount = totalMeshes;
   if (totalVerts == 0 || totalIndices == 0) {
-    b->builtIds = b->ids;
     return true;
   }
-
-  if (b->vb == nullptr || b->vbCapVerts < totalVerts) {
-    if (b->vb != nullptr) {
-      RwD3D9DestroyVertexBuffer(b->stride, b->vbCapBytes, b->vb, b->vbOffset);
-      b->vb = nullptr;
-      b->vbCapBytes = 0;
-      b->vbCapVerts = 0;
+  if (run->vb == nullptr || run->vbCapVerts < totalVerts) {
+    if (run->vb != nullptr) {
+      RwD3D9DestroyVertexBuffer(kVertexStride, run->vbCapBytes, run->vb,
+                                run->vbOffset);
+      run->vb = nullptr;
+      run->vbCapBytes = 0;
+      run->vbCapVerts = 0;
     }
     uint32 capVerts = totalVerts + totalVerts / 4 + 64;
-    uint32 capBytes = capVerts * stride;
+    uint32 capBytes = capVerts * kVertexStride;
     void *vb = nullptr;
     uint32 offset = 0;
-    if (!RwD3D9CreateVertexBuffer(stride, capBytes, &vb, &offset)) {
-      b->chunks.clear();
+    if (!RwD3D9CreateVertexBuffer(kVertexStride, capBytes, &vb, &offset)) {
+      run->chunks.clear();
+      run->buckets.clear();
       return false;
     }
-    b->vb = vb;
-    b->vbOffset = offset;
-    b->vbCapBytes = capBytes;
-    b->vbCapVerts = capVerts;
+    run->vb = vb;
+    run->vbOffset = offset;
+    run->vbCapBytes = capBytes;
+    run->vbCapVerts = capVerts;
   }
-  if (b->ib == nullptr || b->ibCapIndices < totalIndices) {
-    if (b->ib != nullptr) {
-      gtaD3D9IndexBufferDestroy((IDirect3DIndexBuffer9 *)b->ib);
-      b->ib = nullptr;
-      b->ibCapIndices = 0;
+  if (run->ib == nullptr || run->ibCapIndices < totalIndices) {
+    if (run->ib != nullptr) {
+      gtaD3D9IndexBufferDestroy((IDirect3DIndexBuffer9 *)run->ib);
+      run->ib = nullptr;
+      run->ibCapIndices = 0;
     }
     uint32 capIndices = totalIndices + totalIndices / 4 + 128;
     IDirect3DIndexBuffer9 *ib = nullptr;
     if (FAILED(gtaD3D9IndexBufferCreate(capIndices, D3DFMT_INDEX16, &ib)) ||
         ib == nullptr) {
-      b->chunks.clear();
+      run->chunks.clear();
+      run->buckets.clear();
       return false;
     }
-    b->ib = ib;
-    b->ibCapIndices = capIndices;
+    run->ib = ib;
+    run->ibCapIndices = capIndices;
   }
-
   void *vbLocked = nullptr;
-  if (FAILED(IDirect3DVertexBuffer9_Lock((IDirect3DVertexBuffer9 *)b->vb,
-                                         b->vbOffset, totalVerts * stride,
-                                         &vbLocked, D3DLOCK_NOSYSLOCK)) ||
+  if (FAILED(IDirect3DVertexBuffer9_Lock(
+          (IDirect3DVertexBuffer9 *)run->vb, run->vbOffset,
+          totalVerts * kVertexStride, &vbLocked, D3DLOCK_NOSYSLOCK)) ||
       vbLocked == nullptr) {
-    b->chunks.clear();
+    run->chunks.clear();
+    run->buckets.clear();
     return false;
   }
   void *ibLocked = nullptr;
-  if (FAILED(IDirect3DIndexBuffer9_Lock((IDirect3DIndexBuffer9 *)b->ib, 0, 0,
+  if (FAILED(IDirect3DIndexBuffer9_Lock((IDirect3DIndexBuffer9 *)run->ib, 0, 0,
                                         &ibLocked, D3DLOCK_NOSYSLOCK)) ||
       ibLocked == nullptr) {
-    IDirect3DVertexBuffer9_Unlock((IDirect3DVertexBuffer9 *)b->vb);
-    b->chunks.clear();
+    IDirect3DVertexBuffer9_Unlock((IDirect3DVertexBuffer9 *)run->vb);
+    run->chunks.clear();
+    run->buckets.clear();
     return false;
   }
   uint8 *dstVerts = (uint8 *)vbLocked;
   uint16 *dstIndices = (uint16 *)ibLocked;
   uint32 runningVerts = 0;
   uint32 runningIndices = 0;
-  for (size_t i = 0; i < b->refs.size(); i++) {
-    AtomicCache *ac = b->refs[i].cache;
-    const uint16 mi = b->refs[i].meshIndex;
-    const RxD3D9InstanceData &mesh = ac->meshes[mi];
-    const uint32 nv = mesh.numVertices;
-    const uint32 ni = ac->listCount[mi];
-    const uint32 vertexOffsetInChunk =
-        g_scratchChunkStart[i] - g_scratchChunkBase[i];
-    memcpy(dstVerts + (size_t)runningVerts * stride,
-           ac->verts.data() + (size_t)mesh.minVert * stride,
-           (size_t)nv * stride);
-    if (ni > 0) {
-      const uint16 *src = ac->indices.data() + ac->listStart[mi];
-      uint16 *dst = dstIndices + runningIndices;
-      for (uint32 k = 0; k < ni; k++) {
-        dst[k] = (uint16)(src[k] + vertexOffsetInChunk);
+  uint32 refIndex = 0;
+  for (size_t bi = 0; bi < g_frameBuckets.size(); bi++) {
+    Bucket *gb = g_frameBuckets[bi];
+    for (size_t ri = 0; ri < gb->refs.size(); ri++, refIndex++) {
+      AtomicCache *ac = gb->refs[ri].cache;
+      const uint16 mi = gb->refs[ri].meshIndex;
+      const RxD3D9InstanceData &mesh = ac->meshes[mi];
+      const uint32 nv = mesh.numVertices;
+      const uint32 ni = ac->listCount[mi];
+      const uint32 vertexOffsetInChunk =
+          g_scratchRefVbStart[refIndex] - g_scratchRefChunkBase[refIndex];
+      memcpy(dstVerts + (size_t)runningVerts * kVertexStride,
+             ac->verts.data() + (size_t)mesh.minVert * kVertexStride,
+             (size_t)nv * kVertexStride);
+      if (ni > 0) {
+        const uint16 *src = ac->indices.data() + ac->listStart[mi];
+        uint16 *dst = dstIndices + runningIndices;
+        for (uint32 k = 0; k < ni; k++) {
+          dst[k] = (uint16)(src[k] + vertexOffsetInChunk);
+        }
       }
+      runningVerts += nv;
+      runningIndices += ni;
     }
-    runningVerts += nv;
-    runningIndices += ni;
   }
-  IDirect3DIndexBuffer9_Unlock((IDirect3DIndexBuffer9 *)b->ib);
-  IDirect3DVertexBuffer9_Unlock((IDirect3DVertexBuffer9 *)b->vb);
+  IDirect3DIndexBuffer9_Unlock((IDirect3DIndexBuffer9 *)run->ib);
+  IDirect3DVertexBuffer9_Unlock((IDirect3DVertexBuffer9 *)run->vb);
   if (uploadedBytes != nullptr)
-    *uploadedBytes +=
-        (uint64)totalVerts * stride + (uint64)totalIndices * sizeof(uint16);
-  b->builtIds = b->ids;
+    *uploadedBytes += (uint64)totalVerts * kVertexStride +
+                      (uint64)totalIndices * sizeof(uint16);
   return true;
 }
 
 void PruneCaches() {
-  uint32 keepAfter = g_cycleStamp > 300 ? g_cycleStamp - 300 : 0;
+  uint32 keepAfter =
+      g_cycleStamp > kPruneCycles ? g_cycleStamp - kPruneCycles : 0;
   for (auto it = g_atomicCaches.begin(); it != g_atomicCaches.end();) {
     AtomicCache *ac = it->second;
     if (ac->lastUsedCycle < keepAfter) {
@@ -852,18 +787,25 @@ void PruneCaches() {
       ++it;
     }
   }
+  for (auto it = g_runs.begin(); it != g_runs.end();) {
+    RunCache *run = it->second;
+    if (run->lastUsedCycle < keepAfter) {
+      ReleaseRunBuffers(run);
+      delete run;
+      it = g_runs.erase(it);
+    } else {
+      ++it;
+    }
+  }
   for (auto it = g_buckets.begin(); it != g_buckets.end();) {
     Bucket *b = it->second;
     if (b->lastUsedCycle < keepAfter) {
-      ReleaseBucketBuffers(b);
       delete b;
       it = g_buckets.erase(it);
     } else {
       ++it;
     }
   }
-  (void)g_cacheBytes;
-  (void)kMaxCacheBytes;
 }
 
 void ApplyStage0Ops(bool textured) {
@@ -892,6 +834,8 @@ bool CBuildingBatch::IsEnabled() {
   }
   return g_toggle != 0;
 }
+
+void CBuildingBatch::BeginPass() { g_runKey = 0; }
 
 bool CBuildingBatch::WantsEntity(const CEntity *pEntity) {
   if (pEntity == nullptr) {
@@ -930,32 +874,19 @@ bool CBuildingBatch::WantsEntity(const CEntity *pEntity) {
   return true;
 }
 
-void CBuildingBatch::BeginPass() { g_runKey = 0; }
+void CBuildingBatch::EndEntity() {}
 
-void CBuildingBatch::EndEntity() {
-  g_skipAtomic = nullptr;
-  g_skipMask = 0;
-  g_skipActive = false;
-}
+bool CBuildingBatch::ShouldSkipMesh(const void *, int) { return false; }
 
-bool CBuildingBatch::ShouldSkipMesh(const void *atomic, int meshIndex) {
-  if (!g_skipActive || atomic != g_skipAtomic || meshIndex < 0 ||
-      meshIndex >= kMaxSkipMeshes)
-    return false;
-  return ((g_skipMask >> meshIndex) & 1u) != 0;
-}
-
-bool CBuildingBatch::IsSkipActive() { return g_skipActive; }
+bool CBuildingBatch::IsSkipActive() { return false; }
 
 int CBuildingBatch::QueueEntity(CEntity *pEntity) {
-  EndEntity();
   if (!IsEnabled())
     return QUEUE_NONE;
   if (CBuildingLightingPS2::IsOn()) {
     PerfMonitorCountBatchReject(5);
     return QUEUE_NONE;
   }
-
   const int32 modelIndex = pEntity->GetModelIndex();
   if (modelIndex < 0) {
     PerfMonitorCountBatchReject(4);
@@ -971,7 +902,6 @@ int CBuildingBatch::QueueEntity(CEntity *pEntity) {
     PerfMonitorCountBatchReject(4);
     return QUEUE_NONE;
   }
-
   RwObject *pRwObject = pEntity->GetRwObject();
   if (pRwObject == nullptr || RwObjectGetType(pRwObject) != rpATOMIC) {
     PerfMonitorCountBatchReject(5);
@@ -984,51 +914,36 @@ int CBuildingBatch::QueueEntity(CEntity *pEntity) {
     PerfMonitorCountBatchReject(5);
     return QUEUE_NONE;
   }
-
   RpGeometry *geometry = RpAtomicGetGeometry(atomic);
   if (geometry == nullptr || geometry->numVertices <= 0 ||
       geometry->numMorphTargets != 1 || geometry->mesh == nullptr ||
       (geometry->flags & (rpGEOMETRYNATIVE | rpGEOMETRYNATIVEINSTANCE)) ||
       (RpD3D9GeometryGetUsageFlags(geometry) &
        ~(uint32)rpD3D9GEOMETRYUSAGE_DYNAMICPRELIT) ||
+      !(geometry->flags & rpGEOMETRYNORMALS) ||
       !(geometry->flags & rpGEOMETRYPRELIT) || geometry->preLitLum == nullptr ||
+      geometry->numTexCoordSets != 1 || geometry->texCoords[0] == nullptr ||
       geometry->morphTarget == nullptr ||
       geometry->morphTarget[0].verts == nullptr ||
-      ((geometry->flags & rpGEOMETRYNORMALS) &&
-       geometry->morphTarget[0].normals == nullptr)) {
+      geometry->morphTarget[0].normals == nullptr) {
     PerfMonitorCountBatchReject(6);
     return QUEUE_NONE;
   }
-  const int numTexCoords = geometry->numTexCoordSets;
-  if (numTexCoords < 0 || numTexCoords > rwMAXTEXTURECOORDS) {
-    PerfMonitorCountBatchReject(6);
-    return QUEUE_NONE;
-  }
-  for (int s = 0; s < numTexCoords; s++) {
-    if (geometry->texCoords[s] == nullptr) {
-      PerfMonitorCountBatchReject(6);
-      return QUEUE_NONE;
-    }
-  }
-
   RwFrame *frame = RpAtomicGetFrame(atomic);
   const RwMatrix *ltm = frame != nullptr ? RwFrameGetLTM(frame) : nullptr;
   if (ltm == nullptr || MatrixNeedsNormalize(ltm)) {
     PerfMonitorCountBatchReject(7);
     return QUEUE_NONE;
   }
-  if ((geometry->flags & (rpGEOMETRYLIGHT | rpGEOMETRYNORMALS)) ==
-          (rpGEOMETRYLIGHT | rpGEOMETRYNORMALS) &&
-      AtomicHasLocalLight(atomic)) {
+  if (AtomicHasLocalLight(atomic)) {
     PerfMonitorCountBatchReject(8);
     return QUEUE_NONE;
   }
-
   const uint32 useDec3N =
       (_RwD3D9DeviceCaps.DeclTypes & D3DDTCAPS_DEC3N) ? 1u : 0u;
   int cacheReject = 0;
   AtomicCache *ac = GetAtomicCache(atomic, geometry, ltm, geometry->flags,
-                                   numTexCoords, useDec3N, &cacheReject);
+                                   useDec3N, &cacheReject);
   if (ac == nullptr) {
     PerfMonitorCountBatchReject(cacheReject != 0 ? cacheReject : 9);
     return QUEUE_NONE;
@@ -1041,7 +956,6 @@ int CBuildingBatch::QueueEntity(CEntity *pEntity) {
     PerfMonitorCountBatchReject(11);
     return QUEUE_NONE;
   }
-
   _rwD3D9MeshFrustumCache frustumCache;
   _rwD3D9BuildMeshFrustumCache(ltm, &frustumCache);
   static std::vector<uint32> visibleOpaque;
@@ -1053,7 +967,6 @@ int CBuildingBatch::QueueEntity(CEntity *pEntity) {
       continue;
     visibleOpaque.push_back(i);
   }
-
   if (PerfMonitorDeepEnabled) {
     const bool isDN = pipeId == CUSTOM_BUILDING_DN_PIPE_ID;
     PerfMonitorDeepRecordBuildingAtomic(geometry, (int)visibleOpaque.size());
@@ -1074,7 +987,6 @@ int CBuildingBatch::QueueEntity(CEntity *pEntity) {
     g_runKey = (uint64_t)(uintptr_t)pEntity;
   }
   PerfMonitorCountBatchAtomic();
-
   for (size_t v = 0; v < visibleOpaque.size(); v++) {
     const uint32 mi = visibleOpaque[v];
     RxD3D9InstanceData &mesh = ac->meshes[mi];
@@ -1090,9 +1002,6 @@ int CBuildingBatch::QueueEntity(CEntity *pEntity) {
     memcpy(&key.specularBits, &mat->surfaceProps.specular,
            sizeof(key.specularBits));
     key.flags = ac->geomFlags;
-    key.numTexCoords = (uint32)ac->numTexCoords;
-    key.slot = g_runKey;
-
     Bucket *b = nullptr;
     auto bit = g_buckets.find(key);
     if (bit != g_buckets.end()) {
@@ -1103,15 +1012,8 @@ int CBuildingBatch::QueueEntity(CEntity *pEntity) {
       b->key = key;
       b->material = mat;
       b->flags = ac->geomFlags;
-      b->stride = ac->stride;
       b->lastUsedCycle = g_cycleStamp;
       b->touchedCycle = 0;
-      b->vb = nullptr;
-      b->vbOffset = 0;
-      b->vbCapBytes = 0;
-      b->vbCapVerts = 0;
-      b->ib = nullptr;
-      b->ibCapIndices = 0;
       g_buckets[key] = b;
     }
     if (b->touchedCycle != g_cycleStamp) {
@@ -1133,175 +1035,200 @@ int CBuildingBatch::QueueEntity(CEntity *pEntity) {
     id.pad = 0;
     b->ids.push_back(id);
   }
-
   g_frameEntities.push_back(pEntity);
-  g_skipAtomic = nullptr;
-  g_skipMask = 0;
-  g_skipActive = false;
   return QUEUE_FULL;
 }
 
 void CBuildingBatch::Flush() {
-  EndEntity();
   if (!IsEnabled() || g_frameBuckets.empty()) {
     g_frameEntities.clear();
     return;
   }
-
   PerfMonitorBeginScenePart(PERF_SCENE_PART_BATCH_DRAW);
   void *dev = RwD3D9GetCurrentD3DDevice();
   if (dev != g_lastDevice) {
     ClearDeviceStateOnChange();
     g_lastDevice = dev;
   }
-
   for (size_t i = 0; i < g_frameEntities.size(); i++) {
     g_frameEntities[i]->m_nFlags.bImBeingRendered = true;
   }
 
+  RunCache *run = nullptr;
+  auto rit = g_runs.find(g_runKey);
+  if (rit != g_runs.end()) {
+    run = rit->second;
+  } else {
+    run = new RunCache();
+    run->runKey = g_runKey;
+    run->lastUsedCycle = g_cycleStamp;
+    run->meshCount = 0;
+    run->builtStateHash = 0;
+    run->vb = nullptr;
+    run->vbOffset = 0;
+    run->vbCapBytes = 0;
+    run->vbCapVerts = 0;
+    run->ib = nullptr;
+    run->ibCapIndices = 0;
+    g_runs[g_runKey] = run;
+  }
+  run->lastUsedCycle = g_cycleStamp;
+
+  g_compareIds.clear();
+  uint64_t stateHash = 1469598103934665603ULL;
+  for (size_t bi = 0; bi < g_frameBuckets.size(); bi++) {
+    Bucket *b = g_frameBuckets[bi];
+    const uint64_t keyWords[6] = {(uint64_t)(uintptr_t)b->key.texture,
+                                  b->key.color,
+                                  b->key.ambientBits,
+                                  b->key.diffuseBits,
+                                  b->key.specularBits,
+                                  b->key.flags};
+    for (int w = 0; w < 6; w++) {
+      stateHash ^= keyWords[w];
+      stateHash *= 1099511628211ULL;
+    }
+    g_compareIds.insert(g_compareIds.end(), b->ids.begin(), b->ids.end());
+  }
+  bool same = run->builtStateHash == stateHash &&
+              g_compareIds.size() == run->builtIds.size();
+  if (same) {
+    for (size_t i = 0; i < g_compareIds.size(); i++) {
+      const MeshId &a = g_compareIds[i];
+      const MeshId &c = run->builtIds[i];
+      if (a.cacheId != c.cacheId || a.version != c.version ||
+          a.meshIndex != c.meshIndex) {
+        same = false;
+        break;
+      }
+    }
+  }
   int totalMeshes = 0;
   int totalDraws = 0;
   int rebuilt = 0;
-  int64_t uploadedBytes = 0;
+  uint64_t uploadedBytes = 0;
   uint64_t totalPrimitives = 0;
   uint64_t totalVertices = 0;
-
-  RwD3D9SetTextureStageState(1, D3DTSS_COLOROP, D3DTOP_DISABLE);
-  RwD3D9SetTextureStageState(2, D3DTSS_COLOROP, D3DTOP_DISABLE);
-  RwD3D9SetRenderState(D3DRS_CLIPPING, TRUE);
-  RwD3D9SetRenderState(D3DRS_NORMALIZENORMALS, FALSE);
-  RwD3D9SetTransformWorld(nullptr);
-  _rwD3D9SetPixelShader(nullptr);
-  _rwD3D9SetVertexShader(nullptr);
-
-  uint32 lastLightFlags = 0xFFFFFFFFu;
-  bool lighting = false;
-  bool havePrev = false;
-  bool prevTextured = false;
-  bool prevLighting = false;
-  uint32 prevColor = 0;
-  uint32 prevFlags = 0;
-  uint32 prevAmbient = 0;
-  uint32 prevDiffuse = 0;
-  uint32 prevSpecular = 0;
-  RxD3D9VertexStream streams[RWD3D9_MAX_VERTEX_STREAMS];
-  for (size_t bi = 0; bi < g_frameBuckets.size(); bi++) {
-    Bucket *b = g_frameBuckets[bi];
-    bool same = b->ids.size() == b->builtIds.size();
-    if (same) {
-      for (size_t i = 0; i < b->ids.size(); i++) {
-        const MeshId &a = b->ids[i];
-        const MeshId &c = b->builtIds[i];
-        if (a.cacheId != c.cacheId || a.version != c.version ||
-            a.meshIndex != c.meshIndex) {
-          same = false;
-          break;
-        }
-      }
+  void *decl = GetCanonicalDeclaration();
+  if (decl == nullptr) {
+    g_frameEntities.clear();
+    g_frameBuckets.clear();
+    PerfMonitorEndScenePart(PERF_SCENE_PART_BATCH_DRAW);
+    return;
+  }
+  if (!same || run->vb == nullptr || run->ib == nullptr) {
+    if (!RebuildRun(run, &uploadedBytes)) {
+      run->builtIds = g_compareIds;
+      run->builtStateHash = stateHash;
+      g_frameEntities.clear();
+      g_frameBuckets.clear();
+      PerfMonitorEndScenePart(PERF_SCENE_PART_BATCH_DRAW);
+      return;
     }
-    if (!same || b->vb == nullptr || b->ib == nullptr) {
-      uint64 bytes = 0;
-      if (!RebuildBucket(b, &bytes)) {
-        totalMeshes += (int)b->refs.size();
-        continue;
-      }
-      rebuilt++;
-      uploadedBytes += (int64_t)bytes;
-    }
-    totalMeshes += (int)b->refs.size();
-    if (b->chunks.empty())
-      continue;
+    run->builtIds = g_compareIds;
+    run->builtStateHash = stateHash;
+    rebuilt = 1;
+  }
+  totalMeshes = (int)run->meshCount;
+  if (!run->buckets.empty() && !run->chunks.empty()) {
+    RwD3D9SetTextureStageState(1, D3DTSS_COLOROP, D3DTOP_DISABLE);
+    RwD3D9SetTextureStageState(2, D3DTSS_COLOROP, D3DTOP_DISABLE);
+    RwD3D9SetRenderState(D3DRS_CLIPPING, TRUE);
+    RwD3D9SetRenderState(D3DRS_NORMALIZENORMALS, FALSE);
+    RwD3D9SetTransformWorld(nullptr);
+    _rwD3D9SetPixelShader(nullptr);
+    _rwD3D9SetVertexShader(nullptr);
 
-    const uint32 geomFlags = b->flags;
-    const uint32 texCoords = b->key.numTexCoords;
-    void *decl = GetVertexDeclaration(geomFlags, texCoords);
-    if (decl == nullptr)
-      continue;
-    const uint32 lightFlags = geomFlags & (rpGEOMETRYLIGHT | rpGEOMETRYNORMALS);
-    if (lightFlags != lastLightFlags) {
-      RpAtomic *rep = nullptr;
-      for (size_t i = 0; i < b->refs.size(); i++) {
-        RpAtomic *candidate = b->refs[i].cache->atomic;
-        if (candidate != nullptr &&
-            (candidate->geometry->flags &
-             (rpGEOMETRYLIGHT | rpGEOMETRYNORMALS)) == lightFlags) {
-          rep = candidate;
-          break;
-        }
-      }
-      if (rep == nullptr) {
-        lastLightFlags = 0xFFFFFFFFu;
-        continue;
-      }
-      _rwD3D9AtomicDefaultLightingCallback(rep);
-      RwUInt32 lit = 0;
-      RwD3D9GetRenderState(D3DRS_LIGHTING, &lit);
-      lighting = lit != 0;
-      lastLightFlags = lightFlags;
-    }
-
-    RwD3D9SetIndices(b->ib);
+    RwD3D9SetIndices(run->ib);
+    RxD3D9VertexStream streams[RWD3D9_MAX_VERTEX_STREAMS];
     memset(streams, 0, sizeof(streams));
-    streams[0].vertexBuffer = b->vb;
-    streams[0].stride = b->stride;
+    streams[0].vertexBuffer = run->vb;
+    streams[0].stride = kVertexStride;
     streams[0].managed = TRUE;
     _rwD3D9SetStreams(streams, FALSE);
     RwD3D9SetVertexDeclaration(decl);
 
-    const bool textured =
-        (b->flags & (rxGEOMETRY_TEXTURED | rxGEOMETRY_TEXTURED2)) != 0;
-    RwD3D9SetTexture(textured ? (RwTexture *)b->key.texture : NULL, 0);
-    if (!havePrev || textured != prevTextured) {
-      ApplyStage0Ops(textured);
-      prevTextured = textured;
-    }
-    if (lighting) {
-      const bool sameSurface =
-          havePrev && prevLighting && prevFlags == b->flags &&
-          prevColor == b->key.color && prevAmbient == b->key.ambientBits &&
-          prevDiffuse == b->key.diffuseBits &&
-          prevSpecular == b->key.specularBits;
-      if (!sameSurface) {
-        RwD3D9SetSurfaceProperties(&b->material->surfaceProps,
-                                   &b->material->color, b->flags);
+    const uint32 vbBase = run->vbOffset / kVertexStride;
+    uint32 lastLightFlags = 0xFFFFFFFFu;
+    bool lighting = false;
+    bool havePrev = false;
+    bool prevTextured = false;
+    bool prevLighting = false;
+    uint32 prevColor = 0;
+    uint32 prevFlags = 0;
+    uint32 prevAmbient = 0;
+    uint32 prevDiffuse = 0;
+    uint32 prevSpecular = 0;
+    for (size_t bi = 0; bi < run->buckets.size(); bi++) {
+      const RunBucket &rb = run->buckets[bi];
+      Bucket *gb = g_frameBuckets[bi];
+      const uint32 lightFlags =
+          gb->flags & (rpGEOMETRYLIGHT | rpGEOMETRYNORMALS);
+      if (lightFlags != lastLightFlags) {
+        RpAtomic *rep = gb->refs.empty() ? nullptr : gb->refs[0].cache->atomic;
+        if (rep != nullptr &&
+            (rep->geometry->flags & (rpGEOMETRYLIGHT | rpGEOMETRYNORMALS)) ==
+                lightFlags) {
+          _rwD3D9AtomicDefaultLightingCallback(rep);
+          RwUInt32 lit = 0;
+          RwD3D9GetRenderState(D3DRS_LIGHTING, &lit);
+          lighting = lit != 0;
+          lastLightFlags = lightFlags;
+        } else {
+          lastLightFlags = 0xFFFFFFFFu;
+        }
+      }
+      const bool textured =
+          (gb->flags & (rxGEOMETRY_TEXTURED | rxGEOMETRY_TEXTURED2)) != 0;
+      RwD3D9SetTexture(textured ? (RwTexture *)gb->key.texture : NULL, 0);
+      if (!havePrev || textured != prevTextured) {
+        ApplyStage0Ops(textured);
+        prevTextured = textured;
+      }
+      if (lighting) {
+        const bool sameSurface =
+            havePrev && prevLighting && prevFlags == gb->flags &&
+            prevColor == gb->key.color && prevAmbient == gb->key.ambientBits &&
+            prevDiffuse == gb->key.diffuseBits &&
+            prevSpecular == gb->key.specularBits;
+        if (!sameSurface) {
+          RwD3D9SetSurfaceProperties(&gb->material->surfaceProps,
+                                     &gb->material->color, gb->flags);
+        }
+      }
+      havePrev = true;
+      prevLighting = lighting;
+      prevFlags = gb->flags;
+      prevColor = gb->key.color;
+      prevAmbient = gb->key.ambientBits;
+      prevDiffuse = gb->key.diffuseBits;
+      prevSpecular = gb->key.specularBits;
+
+      for (uint32 ci = 0; ci < rb.chunkCount; ci++) {
+        const DrawChunk &chunk = run->chunks[rb.chunkStart + ci];
+        PerfMonitorCountDrawKind(PERF_DRAW_BUILDING);
+        _rwD3D9DrawIndexedPrimitive(
+            D3DPT_TRIANGLELIST, (RwInt32)(vbBase + chunk.baseVertex), 0,
+            chunk.numVertices, chunk.startIndex, chunk.indexCount / 3);
+        totalPrimitives += chunk.indexCount / 3;
+        totalVertices += chunk.numVertices;
+        totalDraws++;
       }
     }
-    havePrev = true;
-    prevLighting = lighting;
-    prevFlags = b->flags;
-    prevColor = b->key.color;
-    prevAmbient = b->key.ambientBits;
-    prevDiffuse = b->key.diffuseBits;
-    prevSpecular = b->key.specularBits;
-
-    const uint32 vbBase = b->vbOffset / b->stride;
-    for (size_t ci = 0; ci < b->chunks.size(); ci++) {
-      const DrawChunk &chunk = b->chunks[ci];
-      PerfMonitorCountDrawKind(PERF_DRAW_BUILDING);
-      _rwD3D9DrawIndexedPrimitive(
-          D3DPT_TRIANGLELIST, (RwInt32)(chunk.baseVertex + vbBase), 0,
-          chunk.numVertices, chunk.startIndex, chunk.indexCount / 3);
-      totalPrimitives += chunk.indexCount / 3;
-      totalVertices += chunk.numVertices;
-      totalDraws++;
-    }
+    RwD3D9SetTextureStageState(1, D3DTSS_COLOROP, D3DTOP_DISABLE);
+    RwD3D9SetTextureStageState(1, D3DTSS_ALPHAOP, D3DTOP_DISABLE);
+    RwD3D9SetTextureStageState(1, D3DTSS_TEXCOORDINDEX, 1);
+    RwD3D9SetTextureStageState(1, D3DTSS_TEXTURETRANSFORMFLAGS,
+                               D3DTTFF_DISABLE);
   }
-
-  RwD3D9SetTextureStageState(1, D3DTSS_COLOROP, D3DTOP_DISABLE);
-  RwD3D9SetTextureStageState(1, D3DTSS_ALPHAOP, D3DTOP_DISABLE);
-  RwD3D9SetTextureStageState(1, D3DTSS_TEXCOORDINDEX, 1);
-  RwD3D9SetTextureStageState(1, D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_DISABLE);
 
   for (size_t i = 0; i < g_frameEntities.size(); i++) {
     g_frameEntities[i]->m_nFlags.bImBeingRendered = false;
   }
   for (size_t i = 0; i < g_frameBuckets.size(); i++) {
-    Bucket *b = g_frameBuckets[i];
-    b->lastUsedCycle = g_cycleStamp;
-    b->refs.clear();
+    g_frameBuckets[i]->refs.clear();
   }
-  PerfMonitorAddBuildingBatch(totalMeshes, totalDraws, rebuilt,
-                              (uint64_t)(uploadedBytes > 0 ? uploadedBytes : 0),
+  PerfMonitorAddBuildingBatch(totalMeshes, totalDraws, rebuilt, uploadedBytes,
                               totalPrimitives, totalVertices);
   g_frameBuckets.clear();
   g_frameEntities.clear();
@@ -1320,13 +1247,13 @@ void CBuildingBatch::BeginPass() {}
 
 bool CBuildingBatch::WantsEntity(const CEntity *) { return false; }
 
-int CBuildingBatch::QueueEntity(CEntity *) { return QUEUE_NONE; }
-
 void CBuildingBatch::EndEntity() {}
 
 bool CBuildingBatch::ShouldSkipMesh(const void *, int) { return false; }
 
 bool CBuildingBatch::IsSkipActive() { return false; }
+
+int CBuildingBatch::QueueEntity(CEntity *) { return QUEUE_NONE; }
 
 void CBuildingBatch::Flush() {}
 
