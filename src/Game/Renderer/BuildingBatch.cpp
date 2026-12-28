@@ -913,7 +913,8 @@ bool CBuildingBatch::WantsEntity(const CEntity *pEntity) {
     return false;
   }
   if (pEntity->m_nFlags.bHasRoadsignText || pEntity->m_nFlags.bLightObject ||
-      pEntity->m_nFlags.bDistanceFade) {
+      pEntity->m_nFlags.bDistanceFade ||
+      pEntity->m_nFlags.bHasPreRenderEffects) {
     PerfMonitorCountBatchReject(1);
     return false;
   }
@@ -1264,8 +1265,9 @@ void CBuildingBatch::Flush() {
     for (size_t bi = 0; bi < run->buckets.size(); bi++) {
       const RunBucket &rb = run->buckets[bi];
       Bucket *gb = g_frameBuckets[bi];
-      const uint32 bucketCull = gb->key.cullNone ? rwCULLMODECULLNONE
-                                                 : rwCULLMODECULLBACK;
+      uint32 bucketCull = rwCULLMODECULLBACK;
+      if (gb->key.cullNone)
+        bucketCull = rwCULLMODECULLNONE;
       if (bucketCull != cullMode) {
         RwRenderStateSet(rwRENDERSTATECULLMODE, (void *)(uintptr_t)bucketCull);
         cullMode = bucketCull;

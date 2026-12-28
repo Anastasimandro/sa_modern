@@ -1254,27 +1254,30 @@ void CVisibilityPlugins::RenderEntity(void *pObj, float dist) {
       if (CBuildingBatch::InSortedPass())
         CBuildingBatch::Flush();
       CRenderer::RenderOpaqueTexelsFirst(pEntity, alphaRef, dist);
-    } else if (CBuildingBatch::InSortedPass() && CBuildingBatch::IsEnabled() &&
-               (pEntity->GetIsTypeBuilding() ||
-                pEntity->GetIsTypeDummy() ||
-                pEntity->GetIsTypeObject()) &&
-               CBuildingBatch::WantsEntity(pEntity)) {
-      const int queueResult = CBuildingBatch::QueueEntity(pEntity);
-      if (queueResult == CBuildingBatch::QUEUE_FULL) {
-        pEntity->UpdateStreamingUsage();
-      } else {
-        CBuildingBatch::Flush();
-        if (queueResult == CBuildingBatch::QUEUE_PARTIAL) {
-          CRenderer::RenderOneNonRoad(pEntity);
-          CBuildingBatch::EndEntity();
-        } else {
-          CRenderer::RenderOneNonRoad(pEntity);
-        }
-      }
     } else {
-      if (CBuildingBatch::InSortedPass())
-        CBuildingBatch::Flush();
-      CRenderer::RenderOneNonRoad(pEntity);
+      bool batchableType = false;
+      if (pEntity->GetIsTypeBuilding() || pEntity->GetIsTypeDummy() ||
+          pEntity->GetIsTypeObject())
+        batchableType = true;
+      if (CBuildingBatch::InSortedPass() && CBuildingBatch::IsEnabled() &&
+          batchableType && CBuildingBatch::WantsEntity(pEntity)) {
+        const int queueResult = CBuildingBatch::QueueEntity(pEntity);
+        if (queueResult == CBuildingBatch::QUEUE_FULL) {
+          pEntity->UpdateStreamingUsage();
+        } else {
+          CBuildingBatch::Flush();
+          if (queueResult == CBuildingBatch::QUEUE_PARTIAL) {
+            CRenderer::RenderOneNonRoad(pEntity);
+            CBuildingBatch::EndEntity();
+          } else {
+            CRenderer::RenderOneNonRoad(pEntity);
+          }
+        }
+      } else {
+        if (CBuildingBatch::InSortedPass())
+          CBuildingBatch::Flush();
+        CRenderer::RenderOneNonRoad(pEntity);
+      }
     }
   }
 
