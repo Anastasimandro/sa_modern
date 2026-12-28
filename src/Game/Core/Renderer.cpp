@@ -1174,17 +1174,23 @@ void CRenderer::RenderEverythingBarRoads() {
     }
 
     float dist = (ms_vecCameraPosition - pEntity->GetPosition()).Magnitude();
+    int queueResult = CBuildingBatch::QUEUE_NONE;
     if (CBuildingBatch::IsEnabled() && CBuildingBatch::WantsEntity(pEntity)) {
       RwUInt32 alphaRef = 0; // the driver writes a RwUInt32
       RwRenderStateGet(rwRENDERSTATEALPHATESTFUNCTIONREF, &alphaRef);
-      if (!DrawsAlphaEdgesLast(pEntity, alphaRef, dist) &&
-          CBuildingBatch::QueueEntity(pEntity) == CBuildingBatch::QUEUE_FULL) {
-        pEntity->UpdateStreamingUsage();
-        continue;
-      }
+      if (!DrawsAlphaEdgesLast(pEntity, alphaRef, dist))
+        queueResult = CBuildingBatch::QueueEntity(pEntity);
     }
-
+    if (queueResult == CBuildingBatch::QUEUE_FULL) {
+      pEntity->UpdateStreamingUsage();
+      continue;
+    }
     CBuildingBatch::Flush();
+    if (queueResult == CBuildingBatch::QUEUE_PARTIAL) {
+      RenderOneNonRoad(pEntity);
+      CBuildingBatch::EndEntity();
+      continue;
+    }
 
     RwUInt32 alphaRef = 0; // the driver writes a RwUInt32
     RwRenderStateGet(rwRENDERSTATEALPHATESTFUNCTIONREF, &alphaRef);
@@ -1203,12 +1209,19 @@ void CRenderer::RenderEverythingBarRoads() {
 
   for (int32 i = 0; i < ms_nNoOfVisibleLods; i++) {
     CEntity *pEntity = ms_aVisibleLodPtrs[i];
-    if (CBuildingBatch::IsEnabled() && CBuildingBatch::WantsEntity(pEntity) &&
-        CBuildingBatch::QueueEntity(pEntity) == CBuildingBatch::QUEUE_FULL) {
+    int queueResult = CBuildingBatch::QUEUE_NONE;
+    if (CBuildingBatch::IsEnabled() && CBuildingBatch::WantsEntity(pEntity))
+      queueResult = CBuildingBatch::QueueEntity(pEntity);
+    if (queueResult == CBuildingBatch::QUEUE_FULL) {
       pEntity->UpdateStreamingUsage();
       continue;
     }
     CBuildingBatch::Flush();
+    if (queueResult == CBuildingBatch::QUEUE_PARTIAL) {
+      RenderOneNonRoad(pEntity);
+      CBuildingBatch::EndEntity();
+      continue;
+    }
     RenderOneNonRoad(pEntity);
   }
   CBuildingBatch::Flush();

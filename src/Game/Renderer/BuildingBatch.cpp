@@ -97,6 +97,7 @@ struct AtomicCache {
   uint8 unsupported;
   uint8 cacheReject;
   uint8 layoutMask;
+  uint8 prefixOpaque;
   uint32 id;
   uint32 version;
   uint32 lastUsedCycle;
@@ -169,6 +170,9 @@ std::vector<uint32> g_scratchRefChunkBase;
 std::vector<uint32> g_scratchRefVbStart;
 void *g_layoutDecls[4] = {nullptr, nullptr, nullptr, nullptr};
 void *g_lastDevice = nullptr;
+RpAtomic *g_skipAtomic = nullptr;
+uint64 g_skipMask = 0;
+bool g_skipActive = false;
 uint64 g_runKey = 0;
 uint32 g_cycleStamp = 1;
 uint32 g_nextCacheId = 1;
@@ -380,6 +384,15 @@ bool FillCacheFromResEntry(AtomicCache *ac, RpGeometry *geometry,
     any |= opaque;
     all &= opaque;
   }
+  uint32 firstNonOpaque = (uint32)hdr->numMeshes;
+  bool opaqueAfterNon = false;
+  for (uint32 i = 0; i < hdr->numMeshes; i++) {
+    if (!ac->opaque[i] && firstNonOpaque == (uint32)hdr->numMeshes)
+      firstNonOpaque = i;
+    else if (ac->opaque[i] && firstNonOpaque != (uint32)hdr->numMeshes)
+      opaqueAfterNon = true;
+  }
+  ac->prefixOpaque = opaqueAfterNon ? 0 : (uint8)firstNonOpaque;
   const RpMesh *rpMeshes = (const RpMesh *)(meshHeader + 1);
   const RwPrimitiveType rpPrim = RpMeshHeaderGetPrimType(meshHeader);
   ac->indices.clear();
@@ -523,6 +536,8 @@ AtomicCache *GetAtomicCache(RpAtomic *atomic, RpGeometry *geometry,
     ac->validMesh = 0;
     ac->unsupported = 0;
     ac->cacheReject = 0;
+    ac->layoutMask = 0;
+    ac->prefixOpaque = 0;
     ac->id = g_nextCacheId++;
     ac->version = 1;
     ac->lastUsedCycle = g_cycleStamp;
@@ -904,13 +919,23 @@ bool CBuildingBatch::WantsEntity(const CEntity *pEntity) {
   return true;
 }
 
-void CBuildingBatch::EndEntity() {}
+void CBuildingBatch::EndEntity() {
+  g_skipAtomic = nullptr;
+  g_skipMask = 0;
+  g_skipActive = false;
+}
 
-bool CBuildingBatch::ShouldSkipMesh(const void *, int) { return false; }
+bool CBuildingBatch::ShouldSkipMesh(const void *atomic, int meshIndex) {
+  if (!g_skipActive || atomic != g_skipAtomic || meshIndex < 0 ||
+      meshIndex >= kMaxSkipMeshes)
+    return false;
+  return ((g_skipMask >> meshIndex) & 1u) != 0;
+}
 
-bool CBuildingBatch::IsSkipActive() { return false; }
+bool CBuildingBatch::IsSkipActive() { return g_skipActive; }
 
 int CBuildingBatch::QueueEntity(CEntity *pEntity) {
+  EndEntity();
   if (!IsEnabled())
     return QUEUE_NONE;
   if (CBuildingLightingPS2::IsOn()) {
@@ -983,7 +1008,8 @@ int CBuildingBatch::QueueEntity(CEntity *pEntity) {
     PerfMonitorCountBatchReject(10);
     return QUEUE_NONE;
   }
-  if (!ac->allOpaque) {
+  const uint32 prefixOpaque = ac->prefixOpaque;
+  if (!ac->allOpaque && prefixOpaque == 0) {
     PerfMonitorCountBatchReject(11);
     return QUEUE_NONE;
   }
@@ -991,12 +1017,17 @@ int CBuildingBatch::QueueEntity(CEntity *pEntity) {
   _rwD3D9BuildMeshFrustumCache(ltm, &frustumCache);
   static std::vector<uint32> visibleOpaque;
   visibleOpaque.clear();
-  for (uint32 i = 0; i < (uint32)ac->meshes.size(); i++) {
+  const uint32 candidateCount =
+      ac->allOpaque ? (uint32)ac->meshes.size() : prefixOpaque;
+  for (uint32 i = 0; i < candidateCount; i++) {
     if (!ac->opaque[i])
       continue;
     if (!_rwD3D9MeshVisibleCached(&ac->meshes[i], ltm, &frustumCache))
       continue;
     visibleOpaque.push_back(i);
+  }
+  if (!ac->allOpaque && visibleOpaque.empty()) {
+    return QUEUE_NONE;
   }
   if (PerfMonitorDeepEnabled) {
     const bool isDN = pipeId == CUSTOM_BUILDING_DN_PIPE_ID;
@@ -1069,7 +1100,19 @@ int CBuildingBatch::QueueEntity(CEntity *pEntity) {
     b->ids.push_back(id);
   }
   g_frameEntities.push_back(pEntity);
-  return QUEUE_FULL;
+  if (ac->allOpaque) {
+    g_skipAtomic = nullptr;
+    g_skipMask = 0;
+    g_skipActive = false;
+    return QUEUE_FULL;
+  }
+  uint64 mask = 0;
+  for (uint32 i = 0; i < prefixOpaque && i < 64; i++)
+    mask |= (1ull << i);
+  g_skipAtomic = atomic;
+  g_skipMask = mask;
+  g_skipActive = true;
+  return QUEUE_PARTIAL;
 }
 
 void CBuildingBatch::Flush() {
