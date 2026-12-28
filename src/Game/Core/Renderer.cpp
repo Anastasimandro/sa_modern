@@ -1175,19 +1175,14 @@ void CRenderer::RenderEverythingBarRoads() {
     if (CBuildingBatch::IsEnabled() && CBuildingBatch::WantsEntity(pEntity)) {
       RwUInt32 alphaRef = 0; // the driver writes a RwUInt32
       RwRenderStateGet(rwRENDERSTATEALPHATESTFUNCTIONREF, &alphaRef);
-      if (!DrawsAlphaEdgesLast(pEntity, alphaRef, dist)) {
-        int queueResult = CBuildingBatch::QueueEntity(pEntity);
-        if (queueResult == CBuildingBatch::QUEUE_FULL) {
-          pEntity->UpdateStreamingUsage();
-          continue;
-        }
-        if (queueResult == CBuildingBatch::QUEUE_PARTIAL) {
-          RenderOneNonRoad(pEntity);
-          CBuildingBatch::EndEntity();
-          continue;
-        }
+      if (!DrawsAlphaEdgesLast(pEntity, alphaRef, dist) &&
+          CBuildingBatch::QueueEntity(pEntity) == CBuildingBatch::QUEUE_FULL) {
+        pEntity->UpdateStreamingUsage();
+        continue;
       }
     }
+
+    CBuildingBatch::Flush();
 
     RwUInt32 alphaRef = 0; // the driver writes a RwUInt32
     RwRenderStateGet(rwRENDERSTATEALPHATESTFUNCTIONREF, &alphaRef);
@@ -1197,9 +1192,7 @@ void CRenderer::RenderEverythingBarRoads() {
     RenderOneNonRoad(pEntity);
   }
 
-  PerfMonitorBeginScenePart(PERF_SCENE_PART_BATCH_DRAW);
   CBuildingBatch::Flush();
-  PerfMonitorEndScenePart(PERF_SCENE_PART_BATCH_DRAW);
 
   float oldZShift = Scene.camera->zShift;
   RwCameraEndUpdate(Scene.camera);
@@ -1208,24 +1201,15 @@ void CRenderer::RenderEverythingBarRoads() {
 
   for (int32 i = 0; i < ms_nNoOfVisibleLods; i++) {
     CEntity *pEntity = ms_aVisibleLodPtrs[i];
-    if (CBuildingBatch::IsEnabled() && CBuildingBatch::WantsEntity(pEntity)) {
-      int queueResult = CBuildingBatch::QueueEntity(pEntity);
-      if (queueResult == CBuildingBatch::QUEUE_FULL) {
-        pEntity->UpdateStreamingUsage();
-        continue;
-      }
-      if (queueResult == CBuildingBatch::QUEUE_PARTIAL) {
-        RenderOneNonRoad(pEntity);
-        CBuildingBatch::EndEntity();
-        continue;
-      }
+    if (CBuildingBatch::IsEnabled() && CBuildingBatch::WantsEntity(pEntity) &&
+        CBuildingBatch::QueueEntity(pEntity) == CBuildingBatch::QUEUE_FULL) {
+      pEntity->UpdateStreamingUsage();
+      continue;
     }
+    CBuildingBatch::Flush();
     RenderOneNonRoad(pEntity);
   }
-
-  PerfMonitorBeginScenePart(PERF_SCENE_PART_BATCH_DRAW);
   CBuildingBatch::Flush();
-  PerfMonitorEndScenePart(PERF_SCENE_PART_BATCH_DRAW);
 
   RwCameraEndUpdate(Scene.camera);
   Scene.camera->zShift = oldZShift;

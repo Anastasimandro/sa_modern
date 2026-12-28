@@ -544,7 +544,7 @@ AtomicCache *GetAtomicCache(RpAtomic *atomic, RpGeometry *geometry,
   if (prelitLocked && ac->allOpaque) {
     geometry->lockedSinceLastInst = 0;
   }
-  return ac->anyOpaque ? ac : nullptr;
+  return ac;
 }
 
 void *GetVertexDeclaration(uint32 flags, uint32 numTexCoords) {
@@ -807,28 +807,39 @@ bool CBuildingBatch::IsEnabled() {
 }
 
 bool CBuildingBatch::WantsEntity(const CEntity *pEntity) {
-  if (pEntity == nullptr)
+  if (pEntity == nullptr) {
     return false;
+  }
   if (!(pEntity->GetIsTypeBuilding() || pEntity->GetIsTypeDummy() ||
-        pEntity->GetIsTypeObject()))
+        pEntity->GetIsTypeObject())) {
+    PerfMonitorCountBatchReject(0);
     return false;
+  }
   if (pEntity->m_nFlags.bHasRoadsignText || pEntity->m_nFlags.bLightObject ||
-      !pEntity->m_nFlags.bBackfaceCulled || pEntity->m_nFlags.bDistanceFade)
+      !pEntity->m_nFlags.bBackfaceCulled || pEntity->m_nFlags.bDistanceFade) {
+    PerfMonitorCountBatchReject(1);
     return false;
+  }
   if (pEntity->GetIsTypeObject()) {
     const CObject *pObject = (const CObject *)pEntity;
     if (pObject->m_nObjectFlags.bDoPreRenderButDontRender ||
         pObject->m_nObjectFlags.bParentIsACar ||
         pObject->m_nObjectFlags.bIsPickUp || pObject->m_nObjectFlags.bFadeOut ||
         pObject->m_nParentModelIndex != -1 ||
-        pObject->m_nPhysicalFlags.bRenderScorched)
+        pObject->m_nPhysicalFlags.bRenderScorched) {
+      PerfMonitorCountBatchReject(2);
       return false;
+    }
   }
-  if (CTagManager::IsTag(pEntity))
+  if (CTagManager::IsTag(pEntity)) {
+    PerfMonitorCountBatchReject(3);
     return false;
+  }
   const int32 modelIndex = pEntity->GetModelIndex();
-  if (modelIndex == MODEL_JELLYFISH || modelIndex == MODEL_JELLYFISH01)
+  if (modelIndex == MODEL_JELLYFISH || modelIndex == MODEL_JELLYFISH01) {
+    PerfMonitorCountBatchReject(3);
     return false;
+  }
   return true;
 }
 
@@ -849,84 +860,100 @@ bool CBuildingBatch::IsSkipActive() { return g_skipActive; }
 
 int CBuildingBatch::QueueEntity(CEntity *pEntity) {
   EndEntity();
-  if (!IsEnabled() || !WantsEntity(pEntity))
+  if (!IsEnabled())
     return QUEUE_NONE;
-  if (CBuildingLightingPS2::IsOn())
+  if (CBuildingLightingPS2::IsOn()) {
+    PerfMonitorCountBatchReject(5);
     return QUEUE_NONE;
+  }
 
   const int32 modelIndex = pEntity->GetModelIndex();
-  if (modelIndex < 0)
+  if (modelIndex < 0) {
+    PerfMonitorCountBatchReject(4);
     return QUEUE_NONE;
+  }
   CBaseModelInfo *pModelInfo = CModelInfo::GetModelInfo(modelIndex);
-  if (pModelInfo == nullptr || pModelInfo->GetAlpha() != MI_ALPHA_OPAQUE ||
-      pModelInfo->GetDontWriteZBuffer())
+  CAtomicModelInfo *pAtomicInfo =
+      pModelInfo != nullptr ? pModelInfo->AsAtomicModelInfoPtr() : nullptr;
+  if (pModelInfo == nullptr || pAtomicInfo == nullptr ||
+      pModelInfo->GetAlpha() != MI_ALPHA_OPAQUE ||
+      pModelInfo->GetDontWriteZBuffer() ||
+      pAtomicInfo->GetWetRoadReflection()) {
+    PerfMonitorCountBatchReject(4);
     return QUEUE_NONE;
-  CAtomicModelInfo *pAtomicInfo = pModelInfo->AsAtomicModelInfoPtr();
-  if (pAtomicInfo == nullptr || pAtomicInfo->GetWetRoadReflection())
-    return QUEUE_NONE;
+  }
 
   RwObject *pRwObject = pEntity->GetRwObject();
-  if (pRwObject == nullptr || RwObjectGetType(pRwObject) != rpATOMIC)
+  if (pRwObject == nullptr || RwObjectGetType(pRwObject) != rpATOMIC) {
+    PerfMonitorCountBatchReject(5);
     return QUEUE_NONE;
+  }
   RpAtomic *atomic = (RpAtomic *)pRwObject;
   const uint32 pipeId = GetPipelineID(atomic);
-  if (pipeId != CUSTOM_BUILDING_PIPE_ID && pipeId != CUSTOM_BUILDING_DN_PIPE_ID)
+  if (pipeId != CUSTOM_BUILDING_PIPE_ID &&
+      pipeId != CUSTOM_BUILDING_DN_PIPE_ID) {
+    PerfMonitorCountBatchReject(5);
     return QUEUE_NONE;
+  }
 
   RpGeometry *geometry = RpAtomicGetGeometry(atomic);
   if (geometry == nullptr || geometry->numVertices <= 0 ||
-      geometry->numMorphTargets != 1 || geometry->mesh == nullptr)
+      geometry->numMorphTargets != 1 || geometry->mesh == nullptr ||
+      (geometry->flags & (rpGEOMETRYNATIVE | rpGEOMETRYNATIVEINSTANCE)) ||
+      (RpD3D9GeometryGetUsageFlags(geometry) &
+       ~(uint32)rpD3D9GEOMETRYUSAGE_DYNAMICPRELIT) ||
+      !(geometry->flags & rpGEOMETRYPRELIT) || geometry->preLitLum == nullptr ||
+      geometry->morphTarget == nullptr ||
+      geometry->morphTarget[0].verts == nullptr ||
+      ((geometry->flags & rpGEOMETRYNORMALS) &&
+       geometry->morphTarget[0].normals == nullptr)) {
+    PerfMonitorCountBatchReject(6);
     return QUEUE_NONE;
-  if (geometry->flags & (rpGEOMETRYNATIVE | rpGEOMETRYNATIVEINSTANCE))
-    return QUEUE_NONE;
-  if (RpD3D9GeometryGetUsageFlags(geometry) &
-      ~(uint32)rpD3D9GEOMETRYUSAGE_DYNAMICPRELIT)
-    return QUEUE_NONE;
-  if (!(geometry->flags & rpGEOMETRYPRELIT) || geometry->preLitLum == nullptr)
-    return QUEUE_NONE;
-  if (geometry->morphTarget == nullptr ||
-      geometry->morphTarget[0].verts == nullptr)
-    return QUEUE_NONE;
-  if ((geometry->flags & rpGEOMETRYNORMALS) &&
-      geometry->morphTarget[0].normals == nullptr)
-    return QUEUE_NONE;
+  }
   const int numTexCoords = geometry->numTexCoordSets;
-  if (numTexCoords < 0 || numTexCoords > rwMAXTEXTURECOORDS)
+  if (numTexCoords < 0 || numTexCoords > rwMAXTEXTURECOORDS) {
+    PerfMonitorCountBatchReject(6);
     return QUEUE_NONE;
+  }
   for (int s = 0; s < numTexCoords; s++) {
-    if (geometry->texCoords[s] == nullptr)
+    if (geometry->texCoords[s] == nullptr) {
+      PerfMonitorCountBatchReject(6);
       return QUEUE_NONE;
+    }
   }
 
   RwFrame *frame = RpAtomicGetFrame(atomic);
-  if (frame == nullptr)
+  const RwMatrix *ltm = frame != nullptr ? RwFrameGetLTM(frame) : nullptr;
+  if (ltm == nullptr || MatrixNeedsNormalize(ltm)) {
+    PerfMonitorCountBatchReject(7);
     return QUEUE_NONE;
-  const RwMatrix *ltm = RwFrameGetLTM(frame);
-  if (ltm == nullptr || MatrixNeedsNormalize(ltm))
-    return QUEUE_NONE;
+  }
   if ((geometry->flags & (rpGEOMETRYLIGHT | rpGEOMETRYNORMALS)) ==
           (rpGEOMETRYLIGHT | rpGEOMETRYNORMALS) &&
-      AtomicHasLocalLight(atomic))
+      AtomicHasLocalLight(atomic)) {
+    PerfMonitorCountBatchReject(8);
     return QUEUE_NONE;
+  }
 
   const uint32 useDec3N =
       (_RwD3D9DeviceCaps.DeclTypes & D3DDTCAPS_DEC3N) ? 1u : 0u;
   AtomicCache *ac = GetAtomicCache(atomic, geometry, ltm, geometry->flags,
                                    numTexCoords, useDec3N);
-  if (ac == nullptr)
+  if (ac == nullptr) {
+    PerfMonitorCountBatchReject(9);
     return QUEUE_NONE;
+  }
+  if (!ac->anyOpaque) {
+    PerfMonitorCountBatchReject(10);
+    return QUEUE_NONE;
+  }
+  if (!ac->allOpaque) {
+    PerfMonitorCountBatchReject(11);
+    return QUEUE_NONE;
+  }
 
   _rwD3D9MeshFrustumCache frustumCache;
   _rwD3D9BuildMeshFrustumCache(ltm, &frustumCache);
-  uint64 opaqueMask = 0;
-  g_scratchChunkBase.clear();
-  for (uint32 i = 0; i < (uint32)ac->meshes.size(); i++) {
-    if (ac->opaque[i])
-      opaqueMask |= (1ull << i);
-  }
-  struct VisibleMesh {
-    uint32 index;
-  };
   static std::vector<uint32> visibleOpaque;
   visibleOpaque.clear();
   for (uint32 i = 0; i < (uint32)ac->meshes.size(); i++) {
@@ -937,19 +964,9 @@ int CBuildingBatch::QueueEntity(CEntity *pEntity) {
     visibleOpaque.push_back(i);
   }
 
-  if (ac->allOpaque) {
-    if (PerfMonitorDeepEnabled) {
-      PerfMonitorDeepRecordBuildingAtomic(geometry, (int)visibleOpaque.size());
-    }
-    if (visibleOpaque.empty()) {
-      return QUEUE_FULL;
-    }
-  } else if (visibleOpaque.empty()) {
-    return QUEUE_NONE;
-  }
-
   if (PerfMonitorDeepEnabled) {
-    const bool isDN = GetPipelineID(atomic) == CUSTOM_BUILDING_DN_PIPE_ID;
+    const bool isDN = pipeId == CUSTOM_BUILDING_DN_PIPE_ID;
+    PerfMonitorDeepRecordBuildingAtomic(geometry, (int)visibleOpaque.size());
     for (size_t v = 0; v < visibleOpaque.size(); v++) {
       const uint32 mi = visibleOpaque[v];
       RxD3D9InstanceData &mesh = ac->meshes[mi];
@@ -959,9 +976,9 @@ int CBuildingBatch::QueueEntity(CEntity *pEntity) {
                                     0, nullptr),
           0);
     }
-    if (!ac->allOpaque) {
-      PerfMonitorDeepRecordBuildingAtomic(geometry, (int)visibleOpaque.size());
-    }
+  }
+  if (visibleOpaque.empty()) {
+    return QUEUE_FULL;
   }
 
   for (size_t v = 0; v < visibleOpaque.size(); v++) {
@@ -1022,22 +1039,11 @@ int CBuildingBatch::QueueEntity(CEntity *pEntity) {
     b->ids.push_back(id);
   }
 
-  if (ac->allOpaque) {
-    if (g_cycleStamp == 1 && g_frameEntities.empty()) {
-      // no-op: keeps first cycle bookkeeping clear
-    }
-    g_frameEntities.push_back(pEntity);
-    g_skipAtomic = nullptr;
-    g_skipMask = 0;
-    g_skipActive = false;
-    return QUEUE_FULL;
-  }
-
   g_frameEntities.push_back(pEntity);
-  g_skipAtomic = atomic;
-  g_skipMask = opaqueMask;
-  g_skipActive = true;
-  return QUEUE_PARTIAL;
+  g_skipAtomic = nullptr;
+  g_skipMask = 0;
+  g_skipActive = false;
+  return QUEUE_FULL;
 }
 
 void CBuildingBatch::Flush() {
@@ -1051,6 +1057,7 @@ void CBuildingBatch::Flush() {
     return;
   }
 
+  PerfMonitorBeginScenePart(PERF_SCENE_PART_BATCH_DRAW);
   void *dev = RwD3D9GetCurrentD3DDevice();
   if (dev != g_lastDevice) {
     ClearDeviceStateOnChange();
@@ -1173,6 +1180,7 @@ void CBuildingBatch::Flush() {
   g_cycleStamp++;
   if ((g_cycleStamp % 120) == 0)
     PruneCaches();
+  PerfMonitorEndScenePart(PERF_SCENE_PART_BATCH_DRAW);
 }
 
 #else
