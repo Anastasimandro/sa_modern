@@ -56,26 +56,28 @@ struct StateKey {
   uint32 specularBits;
   uint32 flags;
   uint32 layoutMask;
+  uint32 cullNone;
 
   bool operator==(const StateKey &o) const {
     return texture == o.texture && color == o.color &&
            ambientBits == o.ambientBits && diffuseBits == o.diffuseBits &&
            specularBits == o.specularBits && flags == o.flags &&
-           layoutMask == o.layoutMask;
+           layoutMask == o.layoutMask && cullNone == o.cullNone;
   }
 };
 
 struct StateKeyHash {
   size_t operator()(const StateKey &k) const {
     uint64_t h = 1469598103934665603ULL;
-    const uint64_t words[7] = {(uint64_t)(uintptr_t)k.texture,
+    const uint64_t words[8] = {(uint64_t)(uintptr_t)k.texture,
                                k.color,
                                k.ambientBits,
                                k.diffuseBits,
                                k.specularBits,
                                k.flags,
-                               k.layoutMask};
-    for (int i = 0; i < 7; i++) {
+                               k.layoutMask,
+                               k.cullNone};
+    for (int i = 0; i < 8; i++) {
       h ^= words[i];
       h *= 1099511628211ULL;
     }
@@ -903,7 +905,7 @@ bool CBuildingBatch::WantsEntity(const CEntity *pEntity) {
     return false;
   }
   if (pEntity->m_nFlags.bHasRoadsignText || pEntity->m_nFlags.bLightObject ||
-      !pEntity->m_nFlags.bBackfaceCulled || pEntity->m_nFlags.bDistanceFade) {
+      pEntity->m_nFlags.bDistanceFade) {
     PerfMonitorCountBatchReject(1);
     return false;
   }
@@ -1082,6 +1084,7 @@ int CBuildingBatch::QueueEntity(CEntity *pEntity) {
            sizeof(key.specularBits));
     key.flags = ac->geomFlags;
     key.layoutMask = ac->layoutMask;
+    key.cullNone = pEntity->m_nFlags.bBackfaceCulled ? 0u : 1u;
     Bucket *b = nullptr;
     auto bit = g_buckets.find(key);
     if (bit != g_buckets.end()) {
@@ -1171,14 +1174,15 @@ void CBuildingBatch::Flush() {
   uint64_t stateHash = 1469598103934665603ULL;
   for (size_t bi = 0; bi < g_frameBuckets.size(); bi++) {
     Bucket *b = g_frameBuckets[bi];
-    const uint64_t keyWords[7] = {(uint64_t)(uintptr_t)b->key.texture,
+    const uint64_t keyWords[8] = {(uint64_t)(uintptr_t)b->key.texture,
                                   b->key.color,
                                   b->key.ambientBits,
                                   b->key.diffuseBits,
                                   b->key.specularBits,
                                   b->key.flags,
-                                  b->key.layoutMask};
-    for (int w = 0; w < 7; w++) {
+                                  b->key.layoutMask,
+                                  b->key.cullNone};
+    for (int w = 0; w < 8; w++) {
       stateHash ^= keyWords[w];
       stateHash *= 1099511628211ULL;
     }
@@ -1246,9 +1250,18 @@ void CBuildingBatch::Flush() {
     uint32 prevAmbient = 0;
     uint32 prevDiffuse = 0;
     uint32 prevSpecular = 0;
+    uint32 savedCullMode = rwCULLMODECULLBACK;
+    RwRenderStateGet(rwRENDERSTATECULLMODE, &savedCullMode);
+    uint32 cullMode = savedCullMode;
     for (size_t bi = 0; bi < run->buckets.size(); bi++) {
       const RunBucket &rb = run->buckets[bi];
       Bucket *gb = g_frameBuckets[bi];
+      const uint32 bucketCull = gb->key.cullNone ? rwCULLMODECULLNONE
+                                                 : rwCULLMODECULLBACK;
+      if (bucketCull != cullMode) {
+        RwRenderStateSet(rwRENDERSTATECULLMODE, (void *)(uintptr_t)bucketCull);
+        cullMode = bucketCull;
+      }
       if (rb.layoutMask != lastLayoutMask) {
         void *decl = GetLayoutDeclaration(rb.layoutMask);
         if (decl == nullptr)
@@ -1314,6 +1327,9 @@ void CBuildingBatch::Flush() {
     RwD3D9SetTextureStageState(1, D3DTSS_TEXCOORDINDEX, 1);
     RwD3D9SetTextureStageState(1, D3DTSS_TEXTURETRANSFORMFLAGS,
                                D3DTTFF_DISABLE);
+    if (cullMode != savedCullMode) {
+      RwRenderStateSet(rwRENDERSTATECULLMODE, (void *)(uintptr_t)savedCullMode);
+    }
   }
 
   for (size_t i = 0; i < g_frameEntities.size(); i++) {
