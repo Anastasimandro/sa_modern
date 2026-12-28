@@ -520,18 +520,18 @@ bool CVisibilityOcclusion::CullEntity(CEntity *pEntity) {
     translateY = pEntity->m_transform.GetTranslate().y;
     translateZ = pEntity->m_transform.GetTranslate().z;
   }
-  const float viewX = g_viewMatrixRow0.x;
-  const float viewY = g_viewMatrixRow0.y;
-  const float viewZ = g_viewMatrixRow0.z;
-  const float viewPosX = g_viewMatrixPos.x;
-  const float viewRow1X = g_viewMatrixRow1.x;
-  const float viewRow1Y = g_viewMatrixRow1.y;
-  const float viewRow1Z = g_viewMatrixRow1.z;
-  const float viewPosY = g_viewMatrixPos.y;
-  const float viewRow2X = g_viewMatrixRow2.x;
-  const float viewRow2Y = g_viewMatrixRow2.y;
-  const float viewRow2Z = g_viewMatrixRow2.z;
-  const float viewPosZ = g_viewMatrixPos.z;
+  const float m0x = g_viewMatrixRow0.x;
+  const float m0y = g_viewMatrixRow0.y;
+  const float m0z = g_viewMatrixRow0.z;
+  const float px = g_viewMatrixPos.x;
+  const float m1x = g_viewMatrixRow1.x;
+  const float m1y = g_viewMatrixRow1.y;
+  const float m1z = g_viewMatrixRow1.z;
+  const float py = g_viewMatrixPos.y;
+  const float m2x = g_viewMatrixRow2.x;
+  const float m2y = g_viewMatrixRow2.y;
+  const float m2z = g_viewMatrixRow2.z;
+  const float pz = g_viewMatrixPos.z;
 
   float minU = 1.0e30f, maxU = -1.0e30f;
   float minV = 1.0e30f, maxV = -1.0e30f;
@@ -554,12 +554,9 @@ bool CVisibilityOcclusion::CullEntity(CEntity *pEntity) {
       worldY = headingSin * localX + headingCos * localY + translateY;
       worldZ = localZ + translateZ;
     }
-    const float vx = viewX * worldX + viewY * worldY + viewZ * worldZ +
-                     viewPosX;
-    const float vy = viewRow1X * worldX + viewRow1Y * worldY +
-                     viewRow1Z * worldZ + viewPosY;
-    const float vz = viewRow2X * worldX + viewRow2Y * worldY +
-                     viewRow2Z * worldZ + viewPosZ;
+    const float vx = m0x * worldX + m0y * worldY + m0z * worldZ + px;
+    const float vy = m1x * worldX + m1y * worldY + m1z * worldZ + py;
+    const float vz = m2x * worldX + m2y * worldY + m2z * worldZ + pz;
     if (vz <= nearZ)
       return false;
     const float u = vx / vz * kCellW;
