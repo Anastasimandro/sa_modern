@@ -408,16 +408,8 @@ bool FillCacheFromResEntry(AtomicCache *ac, RpGeometry *geometry,
     any |= opaque;
     all &= opaque;
   }
-  IDirect3DIndexBuffer9 *ib = (IDirect3DIndexBuffer9 *)hdr->indexBuffer;
-  void *locked = nullptr;
-  if (FAILED(
-          IDirect3DIndexBuffer9_Lock(ib, 0, 0, &locked, D3DLOCK_NOSYSLOCK)) ||
-      locked == nullptr) {
-    ac->cacheReject = 15;
-    ac->unsupported = 1;
-    return false;
-  }
-  const uint16 *raw = (const uint16 *)locked;
+  const RpMesh *rpMeshes = (const RpMesh *)(meshHeader + 1);
+  const RwPrimitiveType rpPrim = RpMeshHeaderGetPrimType(meshHeader);
   ac->indices.clear();
   if (primType == D3DPT_TRIANGLELIST) {
     ac->indices.reserve(hdr->totalNumIndex);
@@ -428,42 +420,62 @@ bool FillCacheFromResEntry(AtomicCache *ac, RpGeometry *geometry,
   ac->listCount.resize(hdr->numMeshes);
   for (uint32 i = 0; i < hdr->numMeshes; i++) {
     const RxD3D9InstanceData &mesh = ac->meshes[i];
+    const RpMesh &rpMesh = rpMeshes[i];
+    if (rpMesh.indices == nullptr || rpMesh.numIndices < 3) {
+      ac->cacheReject = 13;
+      ac->unsupported = 1;
+      return false;
+    }
     const uint32 start = (uint32)ac->indices.size();
-    const uint16 *src = raw + mesh.startIndex;
-    const uint32 n = mesh.numIndex;
-    if (primType == D3DPT_TRIANGLELIST) {
+    const RxVertexIndex *src = rpMesh.indices;
+    const uint32 n = rpMesh.numIndices;
+    const uint32 minVert = mesh.minVert;
+    bool sortRange = false;
+    if (primType == D3DPT_TRIANGLELIST && rpPrim == rwPRIMTYPETRIANGLELIST) {
       for (uint32 k = 0; k < n; k++)
-        ac->indices.push_back(src[k]);
-    } else if (primType == D3DPT_TRIANGLESTRIP) {
+        ac->indices.push_back((uint16)(src[k] - minVert));
+      sortRange = true;
+    } else if (rpPrim == rwPRIMTYPETRISTRIP &&
+               (primType == D3DPT_TRIANGLELIST ||
+                primType == D3DPT_TRIANGLESTRIP)) {
       for (uint32 k = 0; k + 2 < n; k++) {
         const uint16 a = src[k], b = src[k + 1], c = src[k + 2];
         if (a == b || a == c || b == c)
           continue;
         if (k & 1) {
-          ac->indices.push_back(c);
-          ac->indices.push_back(b);
-          ac->indices.push_back(a);
+          ac->indices.push_back((uint16)(c - minVert));
+          ac->indices.push_back((uint16)(b - minVert));
+          ac->indices.push_back((uint16)(a - minVert));
         } else {
-          ac->indices.push_back(a);
-          ac->indices.push_back(b);
-          ac->indices.push_back(c);
+          ac->indices.push_back((uint16)(a - minVert));
+          ac->indices.push_back((uint16)(b - minVert));
+          ac->indices.push_back((uint16)(c - minVert));
         }
       }
-    } else {
+      sortRange = primType == D3DPT_TRIANGLELIST;
+    } else if (rpPrim == rwPRIMTYPETRIANGLEFAN &&
+               primType == D3DPT_TRIANGLEFAN) {
       const uint16 a = src[0];
       for (uint32 k = 1; k + 1 < n; k++) {
         const uint16 b = src[k], c = src[k + 1];
         if (a == b || a == c || b == c)
           continue;
-        ac->indices.push_back(a);
-        ac->indices.push_back(b);
-        ac->indices.push_back(c);
+        ac->indices.push_back((uint16)(a - minVert));
+        ac->indices.push_back((uint16)(b - minVert));
+        ac->indices.push_back((uint16)(c - minVert));
       }
+    } else {
+      ac->cacheReject = 12;
+      ac->unsupported = 1;
+      return false;
+    }
+    const uint32 count = (uint32)ac->indices.size() - start;
+    if (sortRange && count >= 3) {
+      _rwD3D9SortTriListIndices(ac->indices.data() + start, count);
     }
     ac->listStart[i] = start;
-    ac->listCount[i] = (uint32)ac->indices.size() - start;
+    ac->listCount[i] = count;
   }
-  IDirect3DIndexBuffer9_Unlock(ib);
   ac->geomFlags = geomFlags;
   ac->geomNumVerts = (uint32)geometry->numVertices;
   ac->geomNumTris = (uint32)geometry->numTriangles;
@@ -1152,6 +1164,8 @@ void CBuildingBatch::Flush() {
   int totalDraws = 0;
   int rebuilt = 0;
   int64_t uploadedBytes = 0;
+  uint64_t totalPrimitives = 0;
+  uint64_t totalVertices = 0;
 
   RwD3D9SetTextureStageState(1, D3DTSS_COLOROP, D3DTOP_DISABLE);
   RwD3D9SetTextureStageState(2, D3DTSS_COLOROP, D3DTOP_DISABLE);
@@ -1268,6 +1282,8 @@ void CBuildingBatch::Flush() {
       _rwD3D9DrawIndexedPrimitive(
           D3DPT_TRIANGLELIST, (RwInt32)(chunk.baseVertex + vbBase), 0,
           chunk.numVertices, chunk.startIndex, chunk.indexCount / 3);
+      totalPrimitives += chunk.indexCount / 3;
+      totalVertices += chunk.numVertices;
       totalDraws++;
     }
   }
@@ -1285,9 +1301,9 @@ void CBuildingBatch::Flush() {
     b->lastUsedCycle = g_cycleStamp;
     b->refs.clear();
   }
-  PerfMonitorAddBuildingBatch(
-      totalMeshes, totalDraws, rebuilt,
-      (uint64_t)(uploadedBytes > 0 ? uploadedBytes : 0));
+  PerfMonitorAddBuildingBatch(totalMeshes, totalDraws, rebuilt,
+                              (uint64_t)(uploadedBytes > 0 ? uploadedBytes : 0),
+                              totalPrimitives, totalVertices);
   g_frameBuckets.clear();
   g_frameEntities.clear();
   g_cycleStamp++;

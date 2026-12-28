@@ -149,7 +149,8 @@ void PerfMonitorAddVisibilityOccluders(int entities, int triangles);
 void PerfMonitorCountVisibilityTestedEntity(void);
 void PerfMonitorCountVisibilityCulledEntity(void);
 void PerfMonitorAddBuildingBatch(int meshes, int draws, int rebuilt,
-                                 uint64_t bytes);
+                                 uint64_t bytes, uint64_t primitives,
+                                 uint64_t vertices);
 void PerfMonitorCountBatchReject(int reason);
 void PerfMonitorCountBatchAtomic(void);
 void PerfMonitorSetRenderer(const char *name);
