@@ -954,6 +954,7 @@ static int AlphaEdgesFarthestFirst(const void *a, const void *b) {
 // any other
 bool CRenderer::RenderOpaqueTexelsFirst(CEntity *pEntity, uint32 alphaRef,
                                         float dist) {
+  PerfScenePartScope opaqueFirstScope(PERF_SCENE_PART_FADE_OPAQUE_FIRST);
   if (NumAlphaEdges >= MAX_VISIBLE_ENTITY_PTRS ||
       !DrawsAlphaEdgesLast(pEntity, alphaRef, dist))
     return false;
@@ -1274,6 +1275,7 @@ void CRenderer::RenderOneNonRoad(CEntity *pEntity) {
       ((CPed *)pEntity)->GetPedState() == PED_DRIVING)
     return;
 
+  PerfScenePartScope nonRoadScope(PERF_SCENE_PART_NONROAD);
   if (isVehicle)
     PerfMonitorBeginScenePart(PERF_SCENE_PART_CAR_SETUP);
   ResetColours = pEntity->SetupLighting();

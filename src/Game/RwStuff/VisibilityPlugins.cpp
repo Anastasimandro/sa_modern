@@ -1191,6 +1191,7 @@ void CVisibilityPlugins::RenderAtomic(void *pObj, float dist) {
 }
 
 void CVisibilityPlugins::RenderEntity(void *pObj, float dist) {
+  PerfScenePartScope entityScope(PERF_SCENE_PART_FADE_ENTITY);
   CBaseModelInfo *pModelInfo;
   CEntity *pEntity = (CEntity *)pObj;
 
@@ -1202,10 +1203,15 @@ void CVisibilityPlugins::RenderEntity(void *pObj, float dist) {
     RwRenderStateSet(rwRENDERSTATEZWRITEENABLE, (void *)FALSE);
 
   if (pEntity->m_nFlags.bDistanceFade) {
+    PerfScenePartScope fadeScope(PERF_SCENE_PART_FADE_FADE);
     RwRenderStateSet(rwRENDERSTATEALPHATESTFUNCTIONREF, (void *)nullptr);
 
     bool bResetColours;
-    int32 alpha = CalculateFadingAtomicAlpha(pModelInfo, pEntity, dist);
+    int32 alpha;
+    {
+      PerfScenePartScope alphaScope(PERF_SCENE_PART_FADE_ALPHA);
+      alpha = CalculateFadingAtomicAlpha(pModelInfo, pEntity, dist);
+    }
 
     pEntity->m_nFlags.bImBeingRendered = true;
 
@@ -1226,6 +1232,7 @@ void CVisibilityPlugins::RenderEntity(void *pObj, float dist) {
     if (!pEntity->m_nFlags.bBackfaceCulled)
       RwRenderStateSet(rwRENDERSTATECULLMODE, (void *)rwCULLMODECULLBACK);
   } else {
+    PerfScenePartScope lastScope(PERF_SCENE_PART_FADE_LAST);
     // #5949: PC's reference of 100 for a draw-last entity in the main map
     // isn't the PS2's, whose RenderEntity keeps the one in use. The PS2's own
     // models were made for that: Grove Street's dirt decals (hubst4alpha's
@@ -1272,7 +1279,10 @@ void CVisibilityPlugins::RenderFadingEntities() {
         continue;
       }
     }
-    pLink->item.RenderFn(pLink->item.pObj, pLink->item.dist);
+    {
+      PerfScenePartScope callScope(PERF_SCENE_PART_FADE_CALL);
+      pLink->item.RenderFn(pLink->item.pObj, pLink->item.dist);
+    }
   }
 
   RenderBoatAlphaAtomics();

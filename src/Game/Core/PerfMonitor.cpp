@@ -571,7 +571,14 @@ static const char *kScenePartNames[PERF_SCENE_PART_COUNT] = {
     "car_setup",
     "car_draw",
     "car_after",
-    "car_pipe"};
+    "car_pipe",
+    "fade_call",
+    "fade_entity",
+    "fade_fade",
+    "fade_last",
+    "fade_alpha",
+    "opaque_first",
+    "nonroad"};
 static const char *kD3DCallNames[PERF_D3D_COUNT] = {
     "draw_indexed", "draw",        "draw_up",   "texture",
     "render_state", "tex_stage",   "sampler",   "stream",
