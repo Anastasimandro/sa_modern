@@ -453,8 +453,7 @@ bool FillCacheFromResEntry(AtomicCache *ac, RpGeometry *geometry,
         }
       }
       sortRange = primType == D3DPT_TRIANGLELIST;
-    } else if (rpPrim == rwPRIMTYPETRIANGLEFAN &&
-               primType == D3DPT_TRIANGLEFAN) {
+    } else if (rpPrim == rwPRIMTYPETRIFAN && primType == D3DPT_TRIANGLEFAN) {
       const uint16 a = src[0];
       for (uint32 k = 1; k + 1 < n; k++) {
         const uint16 b = src[k], c = src[k + 1];
