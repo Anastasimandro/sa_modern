@@ -178,6 +178,7 @@ bool g_skipActive = false;
 bool g_sortedPass = false;
 uint64 g_runKey = 0;
 uint32 g_cycleStamp = 1;
+uint32 g_pruneStamp = 1;
 uint32 g_nextCacheId = 1;
 int g_toggle = -1;
 
@@ -543,11 +544,11 @@ AtomicCache *GetAtomicCache(RpAtomic *atomic, RpGeometry *geometry,
     ac->prefixOpaque = 0;
     ac->id = g_nextCacheId++;
     ac->version = 1;
-    ac->lastUsedCycle = g_cycleStamp;
+    ac->lastUsedCycle = g_pruneStamp;
     ac->prelitEpoch = 0;
     g_atomicCaches[atomic] = ac;
   }
-  ac->lastUsedCycle = g_cycleStamp;
+  ac->lastUsedCycle = g_pruneStamp;
   ac->atomic = atomic;
 
   const uint32 meshSerial =
@@ -825,7 +826,7 @@ bool RebuildRun(RunCache *run, uint64 *uploadedBytes) {
 
 void PruneCaches() {
   uint32 keepAfter =
-      g_cycleStamp > kPruneCycles ? g_cycleStamp - kPruneCycles : 0;
+      g_pruneStamp > kPruneCycles ? g_pruneStamp - kPruneCycles : 0;
   for (auto it = g_atomicCaches.begin(); it != g_atomicCaches.end();) {
     AtomicCache *ac = it->second;
     if (ac->lastUsedCycle < keepAfter) {
@@ -883,7 +884,14 @@ bool CBuildingBatch::IsEnabled() {
   return g_toggle != 0;
 }
 
-void CBuildingBatch::BeginPass() { g_runKey = 0; }
+void CBuildingBatch::BeginPass() {
+  g_runKey = 0;
+  g_pruneStamp++;
+  if (g_pruneStamp == 0)
+    g_pruneStamp = 1;
+  if ((g_pruneStamp % kPruneCycles) == 0)
+    PruneCaches();
+}
 
 void CBuildingBatch::BeginSortedPass() { g_sortedPass = true; }
 
@@ -1096,7 +1104,7 @@ int CBuildingBatch::QueueEntity(CEntity *pEntity) {
       b->material = mat;
       b->flags = ac->geomFlags;
       b->layoutMask = ac->layoutMask;
-      b->lastUsedCycle = g_cycleStamp;
+      b->lastUsedCycle = g_pruneStamp;
       b->touchedCycle = 0;
       g_buckets[key] = b;
     }
@@ -1105,7 +1113,7 @@ int CBuildingBatch::QueueEntity(CEntity *pEntity) {
       b->ids.clear();
       b->touchedCycle = g_cycleStamp;
       b->material = mat;
-      b->lastUsedCycle = g_cycleStamp;
+      b->lastUsedCycle = g_pruneStamp;
       g_frameBuckets.push_back(b);
     }
     MeshRef ref;
@@ -1157,7 +1165,7 @@ void CBuildingBatch::Flush() {
   } else {
     run = new RunCache();
     run->runKey = g_runKey;
-    run->lastUsedCycle = g_cycleStamp;
+    run->lastUsedCycle = g_pruneStamp;
     run->meshCount = 0;
     run->builtStateHash = 0;
     run->vb = nullptr;
@@ -1168,7 +1176,7 @@ void CBuildingBatch::Flush() {
     run->ibCapIndices = 0;
     g_runs[g_runKey] = run;
   }
-  run->lastUsedCycle = g_cycleStamp;
+  run->lastUsedCycle = g_pruneStamp;
 
   g_compareIds.clear();
   uint64_t stateHash = 1469598103934665603ULL;
@@ -1343,9 +1351,9 @@ void CBuildingBatch::Flush() {
   g_frameBuckets.clear();
   g_frameEntities.clear();
   g_cycleStamp++;
+  if (g_cycleStamp == 0)
+    g_cycleStamp = 1;
   g_runKey = 0;
-  if ((g_cycleStamp % 120) == 0)
-    PruneCaches();
   PerfMonitorEndScenePart(PERF_SCENE_PART_BATCH_DRAW);
 }
 
