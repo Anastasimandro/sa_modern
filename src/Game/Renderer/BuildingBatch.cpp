@@ -431,7 +431,7 @@ bool FillCacheFromResEntry(AtomicCache *ac, RpGeometry *geometry,
     const uint32 n = rpMesh.numIndices;
     const uint32 minVert = mesh.minVert;
     bool sortRange = false;
-    if (primType == D3DPT_TRIANGLELIST && rpPrim == rwPRIMTYPETRIANGLELIST) {
+    if (primType == D3DPT_TRIANGLELIST && rpPrim == rwPRIMTYPETRILIST) {
       for (uint32 k = 0; k < n; k++)
         ac->indices.push_back((uint16)(src[k] - minVert));
       sortRange = true;
