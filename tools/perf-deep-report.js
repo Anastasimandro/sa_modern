@@ -122,17 +122,6 @@ if (samples.some((s) => s.scene_parts)) {
     'vis_build',
     'vis_test',
     'batch_draw',
-    'car_setup',
-    'car_draw',
-    'car_pipe',
-    'car_after',
-    'fade_call',
-    'fade_entity',
-    'fade_fade',
-    'fade_last',
-    'fade_alpha',
-    'opaque_first',
-    'nonroad',
   ];
   console.log('\nscene parts (ms/frame, own draws and D3D call time):');
   console.log('  part          ms/frame   draws   d3d_ms  remainder');

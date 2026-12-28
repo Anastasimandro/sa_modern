@@ -81,6 +81,10 @@ protected:
   static int32 ms_nNoOfInVisibleEntities;
   static CEntity *ms_aVisibleEntityPtrs[MAX_VISIBLE_ENTITY_PTRS];
   static CEntity *ms_aVisibleLodPtrs[MAX_VISIBLE_LOD_PTRS];
+  // buildings with the wet-road reflection pass, in visible-list order: what
+  // RenderRoads draws, without walking every visible entity twice a frame
+  static int32 ms_nNoOfWetRoadEntities;
+  static CEntity *ms_aWetRoadEntityPtrs[MAX_VISIBLE_ENTITY_PTRS];
   static CEntity *ms_aVisibleSuperLodPtrs[MAX_VISIBLE_SUPERLOD_PTRS];
   static CEntity *ms_aInVisibleEntityPtrs[MAX_INVISIBLE_ENTITY_PTRS];
   // new (#5777): SetupMapEntityVisibility's AddLightOnlyEntity has their
@@ -115,8 +119,6 @@ public:
   static void RenderAlphaEdges(); // #5749: real names unknown, new
   static bool RenderOpaqueTexelsFirst(CEntity *pEntity, uint32 alphaRef,
                                       float dist);
-  static bool WouldRenderOpaqueTexelsFirst(CEntity *pEntity, uint32 alphaRef,
-                                           float dist);
   static void RenderFadingInUnderwaterEntities();
   static void RenderFirstPersonVehicle();
   static void RenderOneRoad(CEntity *pEntity);

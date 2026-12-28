@@ -96,7 +96,8 @@ inline bool MaterialIsOpaque(const RpMaterial *pMaterial) {
 // own materials is irrelevant: if every fragment fails depth against a nearer
 // opaque occluder, the entity contributes no pixels.
 bool IsBuildingAtomicForCull(CEntity *pEntity, bool bAsOccluder,
-                             RpAtomic **ppAtomic, RpGeometry **ppGeometry) {
+                             RpAtomic **ppAtomic, RpGeometry **ppGeometry,
+                             int32 *pModelIndex = nullptr) {
   if (pEntity == nullptr || !pEntity->GetIsTypeBuilding())
     return false;
   if (pEntity->m_nFlags.bHasRoadsignText)
@@ -106,6 +107,8 @@ bool IsBuildingAtomicForCull(CEntity *pEntity, bool bAsOccluder,
   const int32 modelIndex = pEntity->GetModelIndex();
   if (modelIndex < 0)
     return false;
+  if (pModelIndex)
+    *pModelIndex = modelIndex;
   CBaseModelInfo *pModelInfo = CModelInfo::GetModelInfo(modelIndex);
   if (pModelInfo == nullptr || pModelInfo->GetDontWriteZBuffer())
     return false;
@@ -437,10 +440,11 @@ void CVisibilityOcclusion::Build(CEntity **visibleEntities, int numEntities,
     CEntity *pEntity = visibleEntities[i];
     RpAtomic *pAtomic = nullptr;
     RpGeometry *pGeometry = nullptr;
-    if (!IsBuildingAtomicForCull(pEntity, true, &pAtomic, &pGeometry))
+    int32 modelIndex = -1;
+    if (!IsBuildingAtomicForCull(pEntity, true, &pAtomic, &pGeometry,
+                                 &modelIndex))
       continue;
-    const CBoundingBox &box =
-        CModelInfo::GetBoundingBox(pEntity->GetModelIndex());
+    const CBoundingBox &box = CModelInfo::GetBoundingBox(modelIndex);
     const float radius = box.GetBoundRadius();
     const float dx = pEntity->GetPosition().x - camPos.x;
     const float dy = pEntity->GetPosition().y - camPos.y;
@@ -494,30 +498,72 @@ bool CVisibilityOcclusion::CullEntity(CEntity *pEntity) {
     return false;
   RpAtomic *pAtomic = nullptr;
   RpGeometry *pGeometry = nullptr;
-  if (!IsBuildingAtomicForCull(pEntity, false, &pAtomic, &pGeometry))
+  int32 modelIndex = -1;
+  if (!IsBuildingAtomicForCull(pEntity, false, &pAtomic, &pGeometry,
+                               &modelIndex))
     return false;
   PerfMonitorCountVisibilityTestedEntity();
-
-  const int modelIndex = pEntity->GetModelIndex();
   const CBoundingBox &box = CModelInfo::GetBoundingBox(modelIndex);
   const CVector &boxMin = box.GetBoundBoxMin();
   const CVector &boxMax = box.GetBoundBoxMax();
   if (boxMax.x < boxMin.x || boxMax.y < boxMin.y || boxMax.z < boxMin.z)
     return false;
 
+  const bool fullTransform = pEntity->m_pMat != nullptr;
+  const CMatrix *pEntityMat = pEntity->m_pMat;
+  float headingSin = 0.0f, headingCos = 0.0f;
+  float translateX = 0.0f, translateY = 0.0f, translateZ = 0.0f;
+  if (!fullTransform) {
+    GetHeadingSinCos(pEntity->m_transform.GetHeading(), &headingSin,
+                     &headingCos);
+    translateX = pEntity->m_transform.GetTranslate().x;
+    translateY = pEntity->m_transform.GetTranslate().y;
+    translateZ = pEntity->m_transform.GetTranslate().z;
+  }
+  const float viewX = g_viewMatrixRow0.x;
+  const float viewY = g_viewMatrixRow0.y;
+  const float viewZ = g_viewMatrixRow0.z;
+  const float viewPosX = g_viewMatrixPos.x;
+  const float viewRow1X = g_viewMatrixRow1.x;
+  const float viewRow1Y = g_viewMatrixRow1.y;
+  const float viewRow1Z = g_viewMatrixRow1.z;
+  const float viewPosY = g_viewMatrixPos.y;
+  const float viewRow2X = g_viewMatrixRow2.x;
+  const float viewRow2Y = g_viewMatrixRow2.y;
+  const float viewRow2Z = g_viewMatrixRow2.z;
+  const float viewPosZ = g_viewMatrixPos.z;
+
   float minU = 1.0e30f, maxU = -1.0e30f;
   float minV = 1.0e30f, maxV = -1.0e30f;
   float minZ = 1.0e30f;
   const float nearZ = kNearClip;
   for (int i = 0; i < 8; i++) {
-    CVector corner((i & 1) ? boxMax.x : boxMin.x, (i & 2) ? boxMax.y : boxMin.y,
-                   (i & 4) ? boxMax.z : boxMin.z);
-    CVector world = pEntity->TransformIntoWorldSpace(corner);
-    const ViewPoint v = ToView(world);
-    if (v.z <= nearZ)
+    const float localX = (i & 1) ? boxMax.x : boxMin.x;
+    const float localY = (i & 2) ? boxMax.y : boxMin.y;
+    const float localZ = (i & 4) ? boxMax.z : boxMin.z;
+    float worldX, worldY, worldZ;
+    if (fullTransform) {
+      worldX = pEntityMat->xx * localX + pEntityMat->xy * localY +
+               pEntityMat->xz * localZ + pEntityMat->tx;
+      worldY = pEntityMat->yx * localX + pEntityMat->yy * localY +
+               pEntityMat->yz * localZ + pEntityMat->ty;
+      worldZ = pEntityMat->zx * localX + pEntityMat->zy * localY +
+               pEntityMat->zz * localZ + pEntityMat->tz;
+    } else {
+      worldX = headingCos * localX - headingSin * localY + translateX;
+      worldY = headingSin * localX + headingCos * localY + translateY;
+      worldZ = localZ + translateZ;
+    }
+    const float vx = viewX * worldX + viewY * worldY + viewZ * worldZ +
+                     viewPosX;
+    const float vy = viewRow1X * worldX + viewRow1Y * worldY +
+                     viewRow1Z * worldZ + viewPosY;
+    const float vz = viewRow2X * worldX + viewRow2Y * worldY +
+                     viewRow2Z * worldZ + viewPosZ;
+    if (vz <= nearZ)
       return false;
-    const float u = v.x / v.z * kCellW;
-    const float vv = v.y / v.z * kCellH;
+    const float u = vx / vz * kCellW;
+    const float vv = vy / vz * kCellH;
     if (u < minU)
       minU = u;
     if (u > maxU)
@@ -526,8 +572,8 @@ bool CVisibilityOcclusion::CullEntity(CEntity *pEntity) {
       minV = vv;
     if (vv > maxV)
       maxV = vv;
-    if (v.z < minZ)
-      minZ = v.z;
+    if (vz < minZ)
+      minZ = vz;
   }
 
   if (maxU < 0.0f || maxV < 0.0f || minU >= (float)kCellW ||

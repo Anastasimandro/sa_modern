@@ -112,6 +112,8 @@ int32 CRenderer::ms_nNoOfInVisibleEntities;
 int32 CRenderer::ms_nNoOfVisibleSuperLods;
 CEntity *CRenderer::ms_aVisibleEntityPtrs[MAX_VISIBLE_ENTITY_PTRS];
 CEntity *CRenderer::ms_aVisibleLodPtrs[MAX_VISIBLE_LOD_PTRS];
+int32 CRenderer::ms_nNoOfWetRoadEntities;
+CEntity *CRenderer::ms_aWetRoadEntityPtrs[MAX_VISIBLE_ENTITY_PTRS];
 CEntity *CRenderer::ms_aVisibleSuperLodPtrs[MAX_VISIBLE_SUPERLOD_PTRS];
 CEntity *CRenderer::ms_aInVisibleEntityPtrs[MAX_INVISIBLE_ENTITY_PTRS];
 int32 CRenderer::ms_nNoOfLightOnlyEntities; // #5777
@@ -699,6 +701,7 @@ void CRenderer::ConstructRenderList() {
 
   ms_nNoOfVisibleEntities = 0;
   ms_nNoOfVisibleLods = 0;
+  ms_nNoOfWetRoadEntities = 0;
   ms_nNoOfInVisibleEntities = 0;
   ms_nNoOfLightOnlyEntities = 0; // #5777
 
@@ -781,12 +784,8 @@ void CRenderer::RenderRoads() {
   DeActivateDirectional();
   SetAmbientColours();
 
-  for (int32 i = 0; i < ms_nNoOfVisibleEntities; i++) {
-    CEntity *pEntity = ms_aVisibleEntityPtrs[i];
-    if (pEntity->GetIsTypeBuilding() &&
-        ((CAtomicModelInfo *)CModelInfo::GetModelInfo(pEntity->GetModelIndex()))
-            ->GetWetRoadReflection())
-      RenderOneRoad(pEntity);
+  for (int32 i = 0; i < ms_nNoOfWetRoadEntities; i++) {
+    RenderOneRoad(ms_aWetRoadEntityPtrs[i]);
   }
 }
 
@@ -952,16 +951,10 @@ static int AlphaEdgesFarthestFirst(const void *a, const void *b) {
 // its translucent texels last is drawn here at a reference of 254 and queued
 // for RenderAlphaEdges, at its reference alphaRef; false (nothing drawn) for
 // any other
-bool CRenderer::WouldRenderOpaqueTexelsFirst(CEntity *pEntity, uint32 alphaRef,
-                                             float dist) {
-  return NumAlphaEdges < MAX_VISIBLE_ENTITY_PTRS &&
-         DrawsAlphaEdgesLast(pEntity, alphaRef, dist);
-}
-
 bool CRenderer::RenderOpaqueTexelsFirst(CEntity *pEntity, uint32 alphaRef,
                                         float dist) {
-  PerfScenePartScope opaqueFirstScope(PERF_SCENE_PART_FADE_OPAQUE_FIRST);
-  if (!WouldRenderOpaqueTexelsFirst(pEntity, alphaRef, dist))
+  if (NumAlphaEdges >= MAX_VISIBLE_ENTITY_PTRS ||
+      !DrawsAlphaEdgesLast(pEntity, alphaRef, dist))
     return false;
 
   AlphaEdgesList[NumAlphaEdges].pEntity = pEntity;
@@ -1274,31 +1267,24 @@ void CRenderer::RenderOneRoad(CEntity *pEntity) {
 
 void CRenderer::RenderOneNonRoad(CEntity *pEntity) {
   bool ResetColours;
-  const bool isVehicle = pEntity->GetIsTypeVehicle();
 
   if (pEntity->GetIsTypePed() &&
       ((CPed *)pEntity)->GetPedState() == PED_DRIVING)
     return;
 
-  PerfScenePartScope nonRoadScope(PERF_SCENE_PART_NONROAD);
-  if (isVehicle)
-    PerfMonitorBeginScenePart(PERF_SCENE_PART_CAR_SETUP);
   ResetColours = pEntity->SetupLighting();
 
-  if (isVehicle) {
+  if (pEntity->GetIsTypeVehicle()) {
     CVisibilityPlugins::SetupVehicleVariables(
         (RpClump *)pEntity->GetRwObject());
     CVisibilityPlugins::InitAlphaAtomicList();
     CVehicle *pVehicle = (CVehicle *)pEntity;
     pVehicle->RenderDriverAndPassengers();
     pVehicle->SetupRender();
-    PerfMonitorEndScenePart(PERF_SCENE_PART_CAR_SETUP);
   } else if (!pEntity->m_nFlags.bBackfaceCulled) {
     RwRenderStateSet(rwRENDERSTATECULLMODE, (void *)rwCULLMODECULLNONE);
   }
 
-  if (isVehicle)
-    PerfMonitorBeginScenePart(PERF_SCENE_PART_CAR_DRAW);
   if (CPostEffects::IsVisionFXActive()) {
     if (CPostEffects::m_bNightVision)
       CPostEffects::NightVisionSetLights();
@@ -1310,16 +1296,12 @@ void CRenderer::RenderOneNonRoad(CEntity *pEntity) {
   } else {
     pEntity->Render();
   }
-  if (isVehicle)
-    PerfMonitorEndScenePart(PERF_SCENE_PART_CAR_DRAW);
 
-  if (isVehicle) {
-    PerfMonitorBeginScenePart(PERF_SCENE_PART_CAR_AFTER);
+  if (pEntity->GetIsTypeVehicle()) {
     pEntity->m_nFlags.bImBeingRendered = true;
     CVisibilityPlugins::RenderAlphaAtomics();
     pEntity->m_nFlags.bImBeingRendered = false;
     ((CVehicle *)pEntity)->ResetAfterRender();
-    PerfMonitorEndScenePart(PERF_SCENE_PART_CAR_AFTER);
   } else if (!pEntity->m_nFlags.bBackfaceCulled) {
     RwRenderStateSet(rwRENDERSTATECULLMODE, (void *)rwCULLMODECULLBACK);
   }
@@ -1554,6 +1536,12 @@ void CRenderer::AddEntityToRenderList(CEntity *pEntity, float dist) {
       return;
     ms_aVisibleEntityPtrs[ms_nNoOfVisibleEntities] = pEntity;
     ms_nNoOfVisibleEntities++;
+    if (pEntity->GetIsTypeBuilding() &&
+        ((CAtomicModelInfo *)CModelInfo::GetModelInfo(pEntity->GetModelIndex()))
+            ->GetWetRoadReflection() &&
+        ms_nNoOfWetRoadEntities < MAX_VISIBLE_ENTITY_PTRS) {
+      ms_aWetRoadEntityPtrs[ms_nNoOfWetRoadEntities++] = pEntity;
+    }
   }
 }
 

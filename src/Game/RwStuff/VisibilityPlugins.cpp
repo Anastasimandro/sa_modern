@@ -30,7 +30,6 @@
 #include "../Core/PerfMonitor.h"
 #include "../Core/Renderer.h"
 #include "../Peds/population.h"
-#include "../Renderer/BuildingBatch.h"
 #include "../Renderer/VisibilityOcclusion.h"
 #include <stdint.h>
 
@@ -1192,7 +1191,6 @@ void CVisibilityPlugins::RenderAtomic(void *pObj, float dist) {
 }
 
 void CVisibilityPlugins::RenderEntity(void *pObj, float dist) {
-  PerfScenePartScope entityScope(PERF_SCENE_PART_FADE_ENTITY);
   CBaseModelInfo *pModelInfo;
   CEntity *pEntity = (CEntity *)pObj;
 
@@ -1204,17 +1202,10 @@ void CVisibilityPlugins::RenderEntity(void *pObj, float dist) {
     RwRenderStateSet(rwRENDERSTATEZWRITEENABLE, (void *)FALSE);
 
   if (pEntity->m_nFlags.bDistanceFade) {
-    if (CBuildingBatch::InSortedPass())
-      CBuildingBatch::Flush();
-    PerfScenePartScope fadeScope(PERF_SCENE_PART_FADE_FADE);
     RwRenderStateSet(rwRENDERSTATEALPHATESTFUNCTIONREF, (void *)nullptr);
 
     bool bResetColours;
-    int32 alpha;
-    {
-      PerfScenePartScope alphaScope(PERF_SCENE_PART_FADE_ALPHA);
-      alpha = CalculateFadingAtomicAlpha(pModelInfo, pEntity, dist);
-    }
+    int32 alpha = CalculateFadingAtomicAlpha(pModelInfo, pEntity, dist);
 
     pEntity->m_nFlags.bImBeingRendered = true;
 
@@ -1235,7 +1226,6 @@ void CVisibilityPlugins::RenderEntity(void *pObj, float dist) {
     if (!pEntity->m_nFlags.bBackfaceCulled)
       RwRenderStateSet(rwRENDERSTATECULLMODE, (void *)rwCULLMODECULLBACK);
   } else {
-    PerfScenePartScope lastScope(PERF_SCENE_PART_FADE_LAST);
     // #5949: PC's reference of 100 for a draw-last entity in the main map
     // isn't the PS2's, whose RenderEntity keeps the one in use. The PS2's own
     // models were made for that: Grove Street's dirt decals (hubst4alpha's
@@ -1250,35 +1240,8 @@ void CVisibilityPlugins::RenderEntity(void *pObj, float dist) {
 
     // #5749: a draw-last entity's translucent texels after the whole list
     // (CRenderer::RenderAlphaEdges)
-    if (CRenderer::WouldRenderOpaqueTexelsFirst(pEntity, alphaRef, dist)) {
-      if (CBuildingBatch::InSortedPass())
-        CBuildingBatch::Flush();
-      CRenderer::RenderOpaqueTexelsFirst(pEntity, alphaRef, dist);
-    } else {
-      bool batchableType = false;
-      if (pEntity->GetIsTypeBuilding() || pEntity->GetIsTypeDummy() ||
-          pEntity->GetIsTypeObject())
-        batchableType = true;
-      if (CBuildingBatch::InSortedPass() && CBuildingBatch::IsEnabled() &&
-          batchableType && CBuildingBatch::WantsEntity(pEntity)) {
-        const int queueResult = CBuildingBatch::QueueEntity(pEntity);
-        if (queueResult == CBuildingBatch::QUEUE_FULL) {
-          pEntity->UpdateStreamingUsage();
-        } else {
-          CBuildingBatch::Flush();
-          if (queueResult == CBuildingBatch::QUEUE_PARTIAL) {
-            CRenderer::RenderOneNonRoad(pEntity);
-            CBuildingBatch::EndEntity();
-          } else {
-            CRenderer::RenderOneNonRoad(pEntity);
-          }
-        }
-      } else {
-        if (CBuildingBatch::InSortedPass())
-          CBuildingBatch::Flush();
-        CRenderer::RenderOneNonRoad(pEntity);
-      }
-    }
+    if (!CRenderer::RenderOpaqueTexelsFirst(pEntity, alphaRef, dist))
+      CRenderer::RenderOneNonRoad(pEntity);
   }
 
   if (pModelInfo->GetDontWriteZBuffer())
@@ -1294,7 +1257,6 @@ void CVisibilityPlugins::RenderOrderedList(CLinkList<AlphaObjectInfo> &list) {
 }
 
 void CVisibilityPlugins::RenderFadingEntities() {
-  CBuildingBatch::BeginSortedPass();
   for (CLink<AlphaObjectInfo> *pLink =
            m_alphaEntityList.GetLast()->GetPrevious();
        pLink != m_alphaEntityList.GetFirst(); pLink = pLink->GetPrevious()) {
@@ -1309,16 +1271,10 @@ void CVisibilityPlugins::RenderFadingEntities() {
         ((CEntity *)pLink->item.pObj)->UpdateStreamingUsage();
         continue;
       }
-    } else if (CBuildingBatch::InSortedPass()) {
-      CBuildingBatch::Flush();
     }
-    {
-      PerfScenePartScope callScope(PERF_SCENE_PART_FADE_CALL);
-      pLink->item.RenderFn(pLink->item.pObj, pLink->item.dist);
-    }
+    pLink->item.RenderFn(pLink->item.pObj, pLink->item.dist);
   }
 
-  CBuildingBatch::EndSortedPass();
   RenderBoatAlphaAtomics();
 }
 
