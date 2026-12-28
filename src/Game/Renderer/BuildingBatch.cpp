@@ -173,6 +173,7 @@ void *g_lastDevice = nullptr;
 RpAtomic *g_skipAtomic = nullptr;
 uint64 g_skipMask = 0;
 bool g_skipActive = false;
+bool g_sortedPass = false;
 uint64 g_runKey = 0;
 uint32 g_cycleStamp = 1;
 uint32 g_nextCacheId = 1;
@@ -882,6 +883,16 @@ bool CBuildingBatch::IsEnabled() {
 
 void CBuildingBatch::BeginPass() { g_runKey = 0; }
 
+void CBuildingBatch::BeginSortedPass() { g_sortedPass = true; }
+
+void CBuildingBatch::EndSortedPass() {
+  if (IsEnabled())
+    Flush();
+  g_sortedPass = false;
+}
+
+bool CBuildingBatch::InSortedPass() { return g_sortedPass; }
+
 bool CBuildingBatch::WantsEntity(const CEntity *pEntity) {
   if (pEntity == nullptr) {
     return false;
@@ -1027,7 +1038,13 @@ int CBuildingBatch::QueueEntity(CEntity *pEntity) {
     visibleOpaque.push_back(i);
   }
   if (!ac->allOpaque && visibleOpaque.empty()) {
-    return QUEUE_NONE;
+    uint64 mask = 0;
+    for (uint32 i = 0; i < prefixOpaque && i < 64; i++)
+      mask |= (1ull << i);
+    g_skipAtomic = atomic;
+    g_skipMask = mask;
+    g_skipActive = true;
+    return QUEUE_PARTIAL;
   }
   if (PerfMonitorDeepEnabled) {
     const bool isDN = pipeId == CUSTOM_BUILDING_DN_PIPE_ID;
@@ -1321,6 +1338,12 @@ void CBuildingBatch::Flush() {
 bool CBuildingBatch::IsEnabled() { return false; }
 
 void CBuildingBatch::BeginPass() {}
+
+void CBuildingBatch::BeginSortedPass() {}
+
+void CBuildingBatch::EndSortedPass() {}
+
+bool CBuildingBatch::InSortedPass() { return false; }
 
 bool CBuildingBatch::WantsEntity(const CEntity *) { return false; }
 

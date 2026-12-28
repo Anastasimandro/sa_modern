@@ -30,6 +30,7 @@
 #include "../Core/PerfMonitor.h"
 #include "../Core/Renderer.h"
 #include "../Peds/population.h"
+#include "../Renderer/BuildingBatch.h"
 #include "../Renderer/VisibilityOcclusion.h"
 #include <stdint.h>
 
@@ -1203,6 +1204,8 @@ void CVisibilityPlugins::RenderEntity(void *pObj, float dist) {
     RwRenderStateSet(rwRENDERSTATEZWRITEENABLE, (void *)FALSE);
 
   if (pEntity->m_nFlags.bDistanceFade) {
+    if (CBuildingBatch::InSortedPass())
+      CBuildingBatch::Flush();
     PerfScenePartScope fadeScope(PERF_SCENE_PART_FADE_FADE);
     RwRenderStateSet(rwRENDERSTATEALPHATESTFUNCTIONREF, (void *)nullptr);
 
@@ -1247,8 +1250,32 @@ void CVisibilityPlugins::RenderEntity(void *pObj, float dist) {
 
     // #5749: a draw-last entity's translucent texels after the whole list
     // (CRenderer::RenderAlphaEdges)
-    if (!CRenderer::RenderOpaqueTexelsFirst(pEntity, alphaRef, dist))
+    if (CRenderer::WouldRenderOpaqueTexelsFirst(pEntity, alphaRef, dist)) {
+      if (CBuildingBatch::InSortedPass())
+        CBuildingBatch::Flush();
+      CRenderer::RenderOpaqueTexelsFirst(pEntity, alphaRef, dist);
+    } else if (CBuildingBatch::InSortedPass() && CBuildingBatch::IsEnabled() &&
+               (pEntity->GetIsTypeBuilding() ||
+                pEntity->GetIsTypeDummy() ||
+                pEntity->GetIsTypeObject()) &&
+               CBuildingBatch::WantsEntity(pEntity)) {
+      const int queueResult = CBuildingBatch::QueueEntity(pEntity);
+      if (queueResult == CBuildingBatch::QUEUE_FULL) {
+        pEntity->UpdateStreamingUsage();
+      } else {
+        CBuildingBatch::Flush();
+        if (queueResult == CBuildingBatch::QUEUE_PARTIAL) {
+          CRenderer::RenderOneNonRoad(pEntity);
+          CBuildingBatch::EndEntity();
+        } else {
+          CRenderer::RenderOneNonRoad(pEntity);
+        }
+      }
+    } else {
+      if (CBuildingBatch::InSortedPass())
+        CBuildingBatch::Flush();
       CRenderer::RenderOneNonRoad(pEntity);
+    }
   }
 
   if (pModelInfo->GetDontWriteZBuffer())
@@ -1264,6 +1291,7 @@ void CVisibilityPlugins::RenderOrderedList(CLinkList<AlphaObjectInfo> &list) {
 }
 
 void CVisibilityPlugins::RenderFadingEntities() {
+  CBuildingBatch::BeginSortedPass();
   for (CLink<AlphaObjectInfo> *pLink =
            m_alphaEntityList.GetLast()->GetPrevious();
        pLink != m_alphaEntityList.GetFirst(); pLink = pLink->GetPrevious()) {
@@ -1278,6 +1306,8 @@ void CVisibilityPlugins::RenderFadingEntities() {
         ((CEntity *)pLink->item.pObj)->UpdateStreamingUsage();
         continue;
       }
+    } else if (CBuildingBatch::InSortedPass()) {
+      CBuildingBatch::Flush();
     }
     {
       PerfScenePartScope callScope(PERF_SCENE_PART_FADE_CALL);
@@ -1285,6 +1315,7 @@ void CVisibilityPlugins::RenderFadingEntities() {
     }
   }
 
+  CBuildingBatch::EndSortedPass();
   RenderBoatAlphaAtomics();
 }
 

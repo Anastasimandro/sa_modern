@@ -19,6 +19,9 @@ public:
 
   static bool IsEnabled();
   static void BeginPass();
+  static void BeginSortedPass();
+  static void EndSortedPass();
+  static bool InSortedPass();
   static bool WantsEntity(const CEntity *pEntity);
   static int QueueEntity(CEntity *pEntity);
   static void EndEntity();

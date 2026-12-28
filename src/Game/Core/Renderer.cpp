@@ -952,11 +952,16 @@ static int AlphaEdgesFarthestFirst(const void *a, const void *b) {
 // its translucent texels last is drawn here at a reference of 254 and queued
 // for RenderAlphaEdges, at its reference alphaRef; false (nothing drawn) for
 // any other
+bool CRenderer::WouldRenderOpaqueTexelsFirst(CEntity *pEntity, uint32 alphaRef,
+                                             float dist) {
+  return NumAlphaEdges < MAX_VISIBLE_ENTITY_PTRS &&
+         DrawsAlphaEdgesLast(pEntity, alphaRef, dist);
+}
+
 bool CRenderer::RenderOpaqueTexelsFirst(CEntity *pEntity, uint32 alphaRef,
                                         float dist) {
   PerfScenePartScope opaqueFirstScope(PERF_SCENE_PART_FADE_OPAQUE_FIRST);
-  if (NumAlphaEdges >= MAX_VISIBLE_ENTITY_PTRS ||
-      !DrawsAlphaEdgesLast(pEntity, alphaRef, dist))
+  if (!WouldRenderOpaqueTexelsFirst(pEntity, alphaRef, dist))
     return false;
 
   AlphaEdgesList[NumAlphaEdges].pEntity = pEntity;
