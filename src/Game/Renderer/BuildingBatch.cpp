@@ -52,26 +52,28 @@ struct StateKey {
   uint32 specularBits;
   uint32 flags;
   uint32 numTexCoords;
+  uint32 slot;
 
   bool operator==(const StateKey &o) const {
     return texture == o.texture && color == o.color &&
            ambientBits == o.ambientBits && diffuseBits == o.diffuseBits &&
            specularBits == o.specularBits && flags == o.flags &&
-           numTexCoords == o.numTexCoords;
+           numTexCoords == o.numTexCoords && slot == o.slot;
   }
 };
 
 struct StateKeyHash {
   size_t operator()(const StateKey &k) const {
     uint64_t h = 1469598103934665603ULL;
-    const uint64_t words[7] = {(uint64_t)(uintptr_t)k.texture,
+    const uint64_t words[8] = {(uint64_t)(uintptr_t)k.texture,
                                k.color,
                                k.ambientBits,
                                k.diffuseBits,
                                k.specularBits,
                                k.flags,
-                               k.numTexCoords};
-    for (int i = 0; i < 7; i++) {
+                               k.numTexCoords,
+                               k.slot};
+    for (int i = 0; i < 8; i++) {
       h ^= words[i];
       h *= 1099511628211ULL;
     }
@@ -95,6 +97,7 @@ struct AtomicCache {
   uint8 allOpaque;
   uint8 validMesh;
   uint8 unsupported;
+  uint8 cacheReject;
   uint32 stride;
   uint16 offNormal;
   uint16 offPrelit;
@@ -106,6 +109,8 @@ struct AtomicCache {
   RwMatrix matrix;
   std::vector<uint8> verts;
   std::vector<uint16> indices;
+  std::vector<uint32> listStart;
+  std::vector<uint32> listCount;
   std::vector<RxD3D9InstanceData> meshes;
   std::vector<uint8> opaque;
 };
@@ -163,6 +168,7 @@ uint64 g_skipMask = 0;
 bool g_skipActive = false;
 void *g_lastDevice = nullptr;
 uint32 g_cycleStamp = 1;
+uint32 g_runSlot = 0;
 uint32 g_nextCacheId = 1;
 uint64 g_cacheBytes = 0;
 int g_toggle = -1;
@@ -333,23 +339,36 @@ void RefreshPrelit(AtomicCache *ac, RpGeometry *geometry) {
 bool FillCacheFromResEntry(AtomicCache *ac, RpGeometry *geometry,
                            uint32 geomFlags, int numTexCoords,
                            uint32 useDec3N) {
+  ac->cacheReject = 0;
   RpMeshHeader *meshHeader = geometry->mesh;
   if (meshHeader == nullptr || meshHeader->numMeshes == 0 ||
-      meshHeader->numMeshes > kMaxSkipMeshes)
+      meshHeader->numMeshes > kMaxSkipMeshes) {
+    ac->cacheReject = 12;
+    ac->unsupported = 1;
     return false;
+  }
   RwResEntry *resEntry = geometry->repEntry;
-  if (resEntry == nullptr)
+  if (resEntry == nullptr) {
+    ac->cacheReject = 14;
     return false;
+  }
   RxD3D9ResEntryHeader *hdr = (RxD3D9ResEntryHeader *)(resEntry + 1);
-  if (hdr->serialNumber != meshHeader->serialNum)
+  if (hdr->serialNumber != meshHeader->serialNum) {
+    ac->cacheReject = 14;
     return false;
-  if (hdr->indexBuffer == nullptr || hdr->primType != D3DPT_TRIANGLELIST) {
+  }
+  const RwUInt32 primType = hdr->primType;
+  if (hdr->indexBuffer == nullptr ||
+      (primType != D3DPT_TRIANGLELIST && primType != D3DPT_TRIANGLESTRIP &&
+       primType != D3DPT_TRIANGLEFAN)) {
+    ac->cacheReject = 12;
     ac->unsupported = 1;
     return false;
   }
   if (hdr->numMeshes != meshHeader->numMeshes ||
       hdr->numMeshes > kMaxSkipMeshes || hdr->totalNumIndex == 0 ||
       hdr->totalNumIndex > 1000000u) {
+    ac->cacheReject = 12;
     ac->unsupported = 1;
     return false;
   }
@@ -361,11 +380,19 @@ bool FillCacheFromResEntry(AtomicCache *ac, RpGeometry *geometry,
   bool all = true;
   for (uint32 i = 0; i < hdr->numMeshes; i++) {
     RxD3D9InstanceData &mesh = ac->meshes[i];
-    if (mesh.numIndex < 3 || mesh.numPrimitives != mesh.numIndex / 3 ||
-        mesh.numVertices == 0 || mesh.numVertices > kMaxChunkVertices ||
+    bool primOk;
+    if (primType == D3DPT_TRIANGLELIST) {
+      primOk = mesh.numIndex >= 3 && mesh.numIndex % 3 == 0 &&
+               mesh.numPrimitives == mesh.numIndex / 3;
+    } else {
+      primOk = mesh.numIndex >= 3 && mesh.numPrimitives == mesh.numIndex - 2;
+    }
+    if (!primOk || mesh.numVertices == 0 ||
+        mesh.numVertices > kMaxChunkVertices ||
         (uint64)mesh.minVert + mesh.numVertices >
             (uint32)geometry->numVertices ||
         (uint64)mesh.startIndex + mesh.numIndex > hdr->totalNumIndex) {
+      ac->cacheReject = 13;
       ac->unsupported = 1;
       return false;
     }
@@ -381,17 +408,61 @@ bool FillCacheFromResEntry(AtomicCache *ac, RpGeometry *geometry,
     any |= opaque;
     all &= opaque;
   }
-  ac->indices.resize(hdr->totalNumIndex);
   IDirect3DIndexBuffer9 *ib = (IDirect3DIndexBuffer9 *)hdr->indexBuffer;
   void *locked = nullptr;
   if (FAILED(
           IDirect3DIndexBuffer9_Lock(ib, 0, 0, &locked, D3DLOCK_NOSYSLOCK)) ||
       locked == nullptr) {
+    ac->cacheReject = 15;
     ac->unsupported = 1;
     return false;
   }
-  memcpy(ac->indices.data(), locked,
-         (size_t)hdr->totalNumIndex * sizeof(RxVertexIndex));
+  const uint16 *raw = (const uint16 *)locked;
+  ac->indices.clear();
+  if (primType == D3DPT_TRIANGLELIST) {
+    ac->indices.reserve(hdr->totalNumIndex);
+  } else {
+    ac->indices.reserve((size_t)hdr->totalNumIndex * 2);
+  }
+  ac->listStart.resize(hdr->numMeshes);
+  ac->listCount.resize(hdr->numMeshes);
+  for (uint32 i = 0; i < hdr->numMeshes; i++) {
+    const RxD3D9InstanceData &mesh = ac->meshes[i];
+    const uint32 start = (uint32)ac->indices.size();
+    const uint16 *src = raw + mesh.startIndex;
+    const uint32 n = mesh.numIndex;
+    if (primType == D3DPT_TRIANGLELIST) {
+      for (uint32 k = 0; k < n; k++)
+        ac->indices.push_back(src[k]);
+    } else if (primType == D3DPT_TRIANGLESTRIP) {
+      for (uint32 k = 0; k + 2 < n; k++) {
+        const uint16 a = src[k], b = src[k + 1], c = src[k + 2];
+        if (a == b || a == c || b == c)
+          continue;
+        if (k & 1) {
+          ac->indices.push_back(c);
+          ac->indices.push_back(b);
+          ac->indices.push_back(a);
+        } else {
+          ac->indices.push_back(a);
+          ac->indices.push_back(b);
+          ac->indices.push_back(c);
+        }
+      }
+    } else {
+      const uint16 a = src[0];
+      for (uint32 k = 1; k + 1 < n; k++) {
+        const uint16 b = src[k], c = src[k + 1];
+        if (a == b || a == c || b == c)
+          continue;
+        ac->indices.push_back(a);
+        ac->indices.push_back(b);
+        ac->indices.push_back(c);
+      }
+    }
+    ac->listStart[i] = start;
+    ac->listCount[i] = (uint32)ac->indices.size() - start;
+  }
   IDirect3DIndexBuffer9_Unlock(ib);
   ac->geomFlags = geomFlags;
   ac->geomNumVerts = (uint32)geometry->numVertices;
@@ -405,6 +476,7 @@ bool FillCacheFromResEntry(AtomicCache *ac, RpGeometry *geometry,
   ComputeLayout(ac, geomFlags, numTexCoords);
   ac->validMesh = 1;
   ac->unsupported = 0;
+  ac->cacheReject = 0;
   return true;
 }
 
@@ -447,7 +519,7 @@ void ClearDeviceStateOnChange() {
 
 AtomicCache *GetAtomicCache(RpAtomic *atomic, RpGeometry *geometry,
                             const RwMatrix *ltm, uint32 geomFlags,
-                            int numTexCoords, uint32 useDec3N) {
+                            int numTexCoords, uint32 useDec3N, int *pReject) {
   AtomicCache *ac = nullptr;
   auto it = g_atomicCaches.find(atomic);
   if (it != g_atomicCaches.end())
@@ -470,6 +542,7 @@ AtomicCache *GetAtomicCache(RpAtomic *atomic, RpGeometry *geometry,
     ac->allOpaque = 0;
     ac->validMesh = 0;
     ac->unsupported = 0;
+    ac->cacheReject = 0;
     ac->stride = 0;
     ac->offNormal = 0;
     ac->offPrelit = 0;
@@ -495,6 +568,7 @@ AtomicCache *GetAtomicCache(RpAtomic *atomic, RpGeometry *geometry,
     ac->geometry = geometry;
     ac->validMesh = 0;
     ac->unsupported = 0;
+    ac->cacheReject = 0;
     ac->anyOpaque = 0;
     ac->allOpaque = 0;
     ac->geomFlags = geomFlags;
@@ -504,6 +578,8 @@ AtomicCache *GetAtomicCache(RpAtomic *atomic, RpGeometry *geometry,
     ac->numTexCoords = (uint8)numTexCoords;
     ac->useDec3N = (uint8)useDec3N;
   } else if (ac->unsupported) {
+    if (pReject != nullptr)
+      *pReject = ac->cacheReject != 0 ? ac->cacheReject : 12;
     return nullptr;
   }
 
@@ -524,6 +600,8 @@ AtomicCache *GetAtomicCache(RpAtomic *atomic, RpGeometry *geometry,
   if (!ac->validMesh) {
     if (!FillCacheFromResEntry(ac, geometry, geomFlags, numTexCoords,
                                useDec3N)) {
+      if (pReject != nullptr)
+        *pReject = ac->cacheReject != 0 ? ac->cacheReject : 14;
       return nullptr;
     }
     BuildWorldVerts(ac, geometry, ltm);
@@ -629,9 +707,10 @@ bool RebuildBucket(Bucket *b, uint64 *uploadedBytes) {
   uint32 chunkIndices = 0;
   for (size_t i = 0; i < b->refs.size(); i++) {
     AtomicCache *ac = b->refs[i].cache;
-    const RxD3D9InstanceData &mesh = ac->meshes[b->refs[i].meshIndex];
+    const uint16 mi = b->refs[i].meshIndex;
+    const RxD3D9InstanceData &mesh = ac->meshes[mi];
     const uint32 nv = mesh.numVertices;
-    const uint32 ni = mesh.numIndex;
+    const uint32 ni = ac->listCount[mi];
     if (chunkVerts > 0 && chunkVerts + nv > kMaxChunkVertices) {
       DrawChunk chunk;
       chunk.baseVertex = chunkBase;
@@ -723,18 +802,21 @@ bool RebuildBucket(Bucket *b, uint64 *uploadedBytes) {
   uint32 runningIndices = 0;
   for (size_t i = 0; i < b->refs.size(); i++) {
     AtomicCache *ac = b->refs[i].cache;
-    const RxD3D9InstanceData &mesh = ac->meshes[b->refs[i].meshIndex];
+    const uint16 mi = b->refs[i].meshIndex;
+    const RxD3D9InstanceData &mesh = ac->meshes[mi];
     const uint32 nv = mesh.numVertices;
-    const uint32 ni = mesh.numIndex;
+    const uint32 ni = ac->listCount[mi];
     const uint32 vertexOffsetInChunk =
         g_scratchChunkStart[i] - g_scratchChunkBase[i];
     memcpy(dstVerts + (size_t)runningVerts * stride,
            ac->verts.data() + (size_t)mesh.minVert * stride,
            (size_t)nv * stride);
-    const uint16 *src = ac->indices.data() + mesh.startIndex;
-    uint16 *dst = dstIndices + runningIndices;
-    for (uint32 k = 0; k < ni; k++) {
-      dst[k] = (uint16)(src[k] + vertexOffsetInChunk);
+    if (ni > 0) {
+      const uint16 *src = ac->indices.data() + ac->listStart[mi];
+      uint16 *dst = dstIndices + runningIndices;
+      for (uint32 k = 0; k < ni; k++) {
+        dst[k] = (uint16)(src[k] + vertexOffsetInChunk);
+      }
     }
     runningVerts += nv;
     runningIndices += ni;
@@ -843,6 +925,8 @@ bool CBuildingBatch::WantsEntity(const CEntity *pEntity) {
   return true;
 }
 
+void CBuildingBatch::BeginPass() { g_runSlot = 0; }
+
 void CBuildingBatch::EndEntity() {
   g_skipAtomic = nullptr;
   g_skipMask = 0;
@@ -937,10 +1021,11 @@ int CBuildingBatch::QueueEntity(CEntity *pEntity) {
 
   const uint32 useDec3N =
       (_RwD3D9DeviceCaps.DeclTypes & D3DDTCAPS_DEC3N) ? 1u : 0u;
+  int cacheReject = 0;
   AtomicCache *ac = GetAtomicCache(atomic, geometry, ltm, geometry->flags,
-                                   numTexCoords, useDec3N);
+                                   numTexCoords, useDec3N, &cacheReject);
   if (ac == nullptr) {
-    PerfMonitorCountBatchReject(9);
+    PerfMonitorCountBatchReject(cacheReject != 0 ? cacheReject : 9);
     return QUEUE_NONE;
   }
   if (!ac->anyOpaque) {
@@ -997,6 +1082,7 @@ int CBuildingBatch::QueueEntity(CEntity *pEntity) {
            sizeof(key.specularBits));
     key.flags = ac->geomFlags;
     key.numTexCoords = (uint32)ac->numTexCoords;
+    key.slot = g_runSlot;
 
     Bucket *b = nullptr;
     auto bit = g_buckets.find(key);
@@ -1049,11 +1135,7 @@ int CBuildingBatch::QueueEntity(CEntity *pEntity) {
 void CBuildingBatch::Flush() {
   EndEntity();
   if (!IsEnabled() || g_frameBuckets.empty()) {
-    for (size_t i = 0; i < g_frameBuckets.size(); i++)
-      g_frameBuckets[i]->refs.clear();
-    g_frameBuckets.clear();
     g_frameEntities.clear();
-    g_cycleStamp++;
     return;
   }
 
@@ -1178,6 +1260,7 @@ void CBuildingBatch::Flush() {
   g_frameBuckets.clear();
   g_frameEntities.clear();
   g_cycleStamp++;
+  g_runSlot++;
   if ((g_cycleStamp % 120) == 0)
     PruneCaches();
   PerfMonitorEndScenePart(PERF_SCENE_PART_BATCH_DRAW);
@@ -1186,6 +1269,8 @@ void CBuildingBatch::Flush() {
 #else
 
 bool CBuildingBatch::IsEnabled() { return false; }
+
+void CBuildingBatch::BeginPass() {}
 
 bool CBuildingBatch::WantsEntity(const CEntity *) { return false; }
 

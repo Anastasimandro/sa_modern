@@ -1110,6 +1110,8 @@ void CRenderer::RenderEverythingBarRoads() {
                               !CMirrors::bRenderingReflection);
   PerfMonitorEndScenePart(PERF_SCENE_PART_VIS_BUILD);
 
+  CBuildingBatch::BeginPass();
+
   for (int32 i = 0; i < ms_nNoOfVisibleEntities; i++) {
     CEntity *pEntity = ms_aVisibleEntityPtrs[i];
     if (pEntity->GetIsTypeBuilding() &&

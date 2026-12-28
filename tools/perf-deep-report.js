@@ -244,6 +244,10 @@ if (samples.some((s) => s.draw.batch_meshes !== undefined)) {
       'cache',
       'no_opaque',
       'mixed',
+      'cache_prim',
+      'cache_mesh',
+      'cache_no_res',
+      'cache_lock',
     ];
     const parts = [];
     for (let i = 0; i < names.length; i++) {

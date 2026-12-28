@@ -72,7 +72,7 @@ struct PerfCounters {
   uint64_t batchDraws;
   uint64_t batchRebuilt;
   uint64_t batchBytes;
-  uint64_t batchReject[12];
+  uint64_t batchReject[16];
   uint64_t scenePartUs[PERF_SCENE_PART_COUNT];
   uint64_t scenePartDraws[PERF_SCENE_PART_COUNT];
   uint64_t scenePartD3DUs[PERF_SCENE_PART_COUNT];
@@ -375,7 +375,7 @@ void AddCounters(PerfCounters *to, const PerfCounters *from) {
   to->batchDraws += from->batchDraws;
   to->batchRebuilt += from->batchRebuilt;
   to->batchBytes += from->batchBytes;
-  for (int i = 0; i < 12; i++) {
+  for (int i = 0; i < 16; i++) {
     to->batchReject[i] += from->batchReject[i];
   }
   for (int i = 0; i < PERF_SCENE_PART_COUNT; i++) {
@@ -687,7 +687,7 @@ void WriteCountersJson(FILE *file, const PerfCounters *c, int frames) {
       AvgCount(c->visCulled, frames), AvgCount(c->batchMeshes, frames),
       AvgCount(c->batchDraws, frames), AvgCount(c->batchRebuilt, frames),
       ((double)c->batchBytes / 1024.0) / (frames > 0 ? (double)frames : 1.0));
-  for (int i = 0; i < 12; i++) {
+  for (int i = 0; i < 16; i++) {
     fprintf(file, "%s%.2f", i ? "," : "", AvgCount(c->batchReject[i], frames));
   }
   fputs("]}", file);
@@ -1572,7 +1572,7 @@ void PerfMonitorAddBuildingBatch(int meshes, int draws, int rebuilt,
 }
 
 void PerfMonitorCountBatchReject(int reason) {
-  if (PerfMonitorEnabled && reason >= 0 && reason < 12) {
+  if (PerfMonitorEnabled && reason >= 0 && reason < 16) {
     gCurrentFrame.counters.batchReject[reason]++;
   }
 }

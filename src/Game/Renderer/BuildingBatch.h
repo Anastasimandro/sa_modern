@@ -18,6 +18,7 @@ public:
   };
 
   static bool IsEnabled();
+  static void BeginPass();
   static bool WantsEntity(const CEntity *pEntity);
   static int QueueEntity(CEntity *pEntity);
   static void EndEntity();
