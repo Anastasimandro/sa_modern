@@ -151,6 +151,7 @@ void PerfMonitorCountVisibilityCulledEntity(void);
 void PerfMonitorAddBuildingBatch(int meshes, int draws, int rebuilt,
                                  uint64_t bytes);
 void PerfMonitorCountBatchReject(int reason);
+void PerfMonitorCountBatchAtomic(void);
 void PerfMonitorSetRenderer(const char *name);
 void PerfMonitorEvent(const char *name);
 

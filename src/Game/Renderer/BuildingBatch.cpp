@@ -52,7 +52,7 @@ struct StateKey {
   uint32 specularBits;
   uint32 flags;
   uint32 numTexCoords;
-  uint32 slot;
+  uint64_t slot;
 
   bool operator==(const StateKey &o) const {
     return texture == o.texture && color == o.color &&
@@ -168,7 +168,7 @@ uint64 g_skipMask = 0;
 bool g_skipActive = false;
 void *g_lastDevice = nullptr;
 uint32 g_cycleStamp = 1;
-uint32 g_runSlot = 0;
+uint64_t g_runKey = 0;
 uint32 g_nextCacheId = 1;
 uint64 g_cacheBytes = 0;
 int g_toggle = -1;
@@ -855,13 +855,8 @@ void PruneCaches() {
   (void)kMaxCacheBytes;
 }
 
-void ApplyMaterialState(Bucket *b, bool lighting) {
-  if (lighting) {
-    RwD3D9SetSurfaceProperties(&b->material->surfaceProps, &b->material->color,
-                               b->flags);
-  }
-  if (b->flags & (rxGEOMETRY_TEXTURED | rxGEOMETRY_TEXTURED2)) {
-    RwD3D9SetTexture((RwTexture *)b->key.texture, 0);
+void ApplyStage0Ops(bool textured) {
+  if (textured) {
     RwD3D9SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_MODULATE);
     RwD3D9SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_TEXTURE);
     RwD3D9SetTextureStageState(0, D3DTSS_COLORARG2, D3DTA_DIFFUSE);
@@ -869,7 +864,6 @@ void ApplyMaterialState(Bucket *b, bool lighting) {
     RwD3D9SetTextureStageState(0, D3DTSS_ALPHAARG1, D3DTA_TEXTURE);
     RwD3D9SetTextureStageState(0, D3DTSS_ALPHAARG2, D3DTA_DIFFUSE);
   } else {
-    RwD3D9SetTexture(NULL, 0);
     RwD3D9SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_SELECTARG2);
     RwD3D9SetTextureStageState(0, D3DTSS_COLORARG2, D3DTA_DIFFUSE);
     RwD3D9SetTextureStageState(0, D3DTSS_ALPHAOP, D3DTOP_SELECTARG2);
@@ -925,7 +919,7 @@ bool CBuildingBatch::WantsEntity(const CEntity *pEntity) {
   return true;
 }
 
-void CBuildingBatch::BeginPass() { g_runSlot = 0; }
+void CBuildingBatch::BeginPass() { g_runKey = 0; }
 
 void CBuildingBatch::EndEntity() {
   g_skipAtomic = nullptr;
@@ -1065,6 +1059,10 @@ int CBuildingBatch::QueueEntity(CEntity *pEntity) {
   if (visibleOpaque.empty()) {
     return QUEUE_FULL;
   }
+  if (g_frameBuckets.empty()) {
+    g_runKey = (uint64_t)(uintptr_t)pEntity;
+  }
+  PerfMonitorCountBatchAtomic();
 
   for (size_t v = 0; v < visibleOpaque.size(); v++) {
     const uint32 mi = visibleOpaque[v];
@@ -1082,7 +1080,7 @@ int CBuildingBatch::QueueEntity(CEntity *pEntity) {
            sizeof(key.specularBits));
     key.flags = ac->geomFlags;
     key.numTexCoords = (uint32)ac->numTexCoords;
-    key.slot = g_runSlot;
+    key.slot = g_runKey;
 
     Bucket *b = nullptr;
     auto bit = g_buckets.find(key);
@@ -1165,6 +1163,14 @@ void CBuildingBatch::Flush() {
 
   uint32 lastLightFlags = 0xFFFFFFFFu;
   bool lighting = false;
+  bool havePrev = false;
+  bool prevTextured = false;
+  bool prevLighting = false;
+  uint32 prevColor = 0;
+  uint32 prevFlags = 0;
+  uint32 prevAmbient = 0;
+  uint32 prevDiffuse = 0;
+  uint32 prevSpecular = 0;
   RxD3D9VertexStream streams[RWD3D9_MAX_VERTEX_STREAMS];
   for (size_t bi = 0; bi < g_frameBuckets.size(); bi++) {
     Bucket *b = g_frameBuckets[bi];
@@ -1228,7 +1234,32 @@ void CBuildingBatch::Flush() {
     streams[0].managed = TRUE;
     _rwD3D9SetStreams(streams, FALSE);
     RwD3D9SetVertexDeclaration(decl);
-    ApplyMaterialState(b, lighting);
+
+    const bool textured =
+        (b->flags & (rxGEOMETRY_TEXTURED | rxGEOMETRY_TEXTURED2)) != 0;
+    RwD3D9SetTexture(textured ? (RwTexture *)b->key.texture : NULL, 0);
+    if (!havePrev || textured != prevTextured) {
+      ApplyStage0Ops(textured);
+      prevTextured = textured;
+    }
+    if (lighting) {
+      const bool sameSurface =
+          havePrev && prevLighting && prevFlags == b->flags &&
+          prevColor == b->key.color && prevAmbient == b->key.ambientBits &&
+          prevDiffuse == b->key.diffuseBits &&
+          prevSpecular == b->key.specularBits;
+      if (!sameSurface) {
+        RwD3D9SetSurfaceProperties(&b->material->surfaceProps,
+                                   &b->material->color, b->flags);
+      }
+    }
+    havePrev = true;
+    prevLighting = lighting;
+    prevFlags = b->flags;
+    prevColor = b->key.color;
+    prevAmbient = b->key.ambientBits;
+    prevDiffuse = b->key.diffuseBits;
+    prevSpecular = b->key.specularBits;
 
     const uint32 vbBase = b->vbOffset / b->stride;
     for (size_t ci = 0; ci < b->chunks.size(); ci++) {
@@ -1260,7 +1291,7 @@ void CBuildingBatch::Flush() {
   g_frameBuckets.clear();
   g_frameEntities.clear();
   g_cycleStamp++;
-  g_runSlot++;
+  g_runKey = 0;
   if ((g_cycleStamp % 120) == 0)
     PruneCaches();
   PerfMonitorEndScenePart(PERF_SCENE_PART_BATCH_DRAW);

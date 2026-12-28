@@ -72,6 +72,8 @@ struct PerfCounters {
   uint64_t batchDraws;
   uint64_t batchRebuilt;
   uint64_t batchBytes;
+  uint64_t batchAtomics;
+  uint64_t batchRuns;
   uint64_t batchReject[16];
   uint64_t scenePartUs[PERF_SCENE_PART_COUNT];
   uint64_t scenePartDraws[PERF_SCENE_PART_COUNT];
@@ -375,6 +377,8 @@ void AddCounters(PerfCounters *to, const PerfCounters *from) {
   to->batchDraws += from->batchDraws;
   to->batchRebuilt += from->batchRebuilt;
   to->batchBytes += from->batchBytes;
+  to->batchAtomics += from->batchAtomics;
+  to->batchRuns += from->batchRuns;
   for (int i = 0; i < 16; i++) {
     to->batchReject[i] += from->batchReject[i];
   }
@@ -677,7 +681,8 @@ void WriteCountersJson(FILE *file, const PerfCounters *c, int frames) {
       "\"vis_occluders\":%.2f,\"vis_triangles\":%.2f,"
       "\"vis_tested\":%.2f,\"vis_culled\":%.2f,"
       "\"batch_meshes\":%.2f,\"batch_draws\":%.2f,"
-      "\"batch_rebuilt\":%.2f,\"batch_kb\":%.2f,\"batch_reject\":[",
+      "\"batch_rebuilt\":%.2f,\"batch_kb\":%.2f,"
+      "\"batch_atomics\":%.2f,\"batch_runs\":%.2f,\"batch_reject\":[",
       AvgCount(c->drawCalls, frames), AvgCount(c->primitives, frames),
       AvgCount(c->vertices, frames), AvgCount(c->indices, frames),
       AvgCount(c->upDraws, frames), AvgCount(c->culledMeshes, frames),
@@ -686,7 +691,8 @@ void WriteCountersJson(FILE *file, const PerfCounters *c, int frames) {
       AvgCount(c->visOccluderTriangles, frames), AvgCount(c->visTested, frames),
       AvgCount(c->visCulled, frames), AvgCount(c->batchMeshes, frames),
       AvgCount(c->batchDraws, frames), AvgCount(c->batchRebuilt, frames),
-      ((double)c->batchBytes / 1024.0) / (frames > 0 ? (double)frames : 1.0));
+      ((double)c->batchBytes / 1024.0) / (frames > 0 ? (double)frames : 1.0),
+      AvgCount(c->batchAtomics, frames), AvgCount(c->batchRuns, frames));
   for (int i = 0; i < 16; i++) {
     fprintf(file, "%s%.2f", i ? "," : "", AvgCount(c->batchReject[i], frames));
   }
@@ -1568,6 +1574,13 @@ void PerfMonitorAddBuildingBatch(int meshes, int draws, int rebuilt,
     gCurrentFrame.counters.batchDraws += (uint64_t)draws;
     gCurrentFrame.counters.batchRebuilt += (uint64_t)rebuilt;
     gCurrentFrame.counters.batchBytes += bytes;
+    gCurrentFrame.counters.batchRuns++;
+  }
+}
+
+void PerfMonitorCountBatchAtomic(void) {
+  if (PerfMonitorEnabled) {
+    gCurrentFrame.counters.batchAtomics++;
   }
 }
 

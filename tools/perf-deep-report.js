@@ -229,7 +229,9 @@ if (samples.some((s) => s.draw.batch_meshes !== undefined)) {
                   fmt(wmean((s) => s.draw.batch_meshes))} ` +
               `draws=${fmt(wmean((s) => s.draw.batch_draws))} ` +
               `rebuilt_buckets=${fmt(wmean((s) => s.draw.batch_rebuilt))} ` +
-              `uploaded_kb=${fmt(wmean((s) => s.draw.batch_kb))}`);
+              `uploaded_kb=${fmt(wmean((s) => s.draw.batch_kb))} ` +
+              `atomics=${fmt(wmean((s) => s.draw.batch_atomics ?? 0))} ` +
+              `runs=${fmt(wmean((s) => s.draw.batch_runs ?? 0))}`);
   if (samples.some((s) => Array.isArray(s.draw.batch_reject))) {
     const names = [
       'type',
