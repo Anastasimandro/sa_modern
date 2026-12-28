@@ -14,6 +14,7 @@
 // the original's file works out Camera.h's constants at startup (8507e0, #383)
 #include "../../Core/AlphaEdgesPass.h"
 #include "../../Core/Camera.h"
+#include "../../Core/PerfMonitor.h"
 #include "../../Effects/fx.h"
 #include "../../ModelInfo/VehicleModelInfo.h"
 #include "../../Renderer/clouds.h"
@@ -860,6 +861,7 @@ static void DrawShinePS2(RxD3D9ResEntryHeader *resEntryHeader,
 void CCustomCarEnvMapPipeline::CustomPipeRenderCB(RwResEntry *repEntry,
                                                   void *object, RwUInt8 type,
                                                   RwUInt32 flags) {
+  PerfMonitorBeginScenePart(PERF_SCENE_PART_CAR_PIPE);
   RxD3D9ResEntryHeader *resEntryHeader;
   RxD3D9InstanceData *instancedData;
   RwInt32 numMeshes;
@@ -1124,6 +1126,7 @@ void CCustomCarEnvMapPipeline::CustomPipeRenderCB(RwResEntry *repEntry,
   RwD3D9SetTextureStageState(1, D3DTSS_ALPHAOP, D3DTOP_DISABLE);
   RwD3D9SetTextureStageState(1, D3DTSS_TEXCOORDINDEX, 1);
   RwD3D9SetTextureStageState(1, D3DTSS_TEXTURETRANSFORMFLAGS, D3DTTFF_DISABLE);
+  PerfMonitorEndScenePart(PERF_SCENE_PART_CAR_PIPE);
 }
 
 RxPipeline *CCustomCarEnvMapPipeline::CreateCustomD3D9ObjPipe() {

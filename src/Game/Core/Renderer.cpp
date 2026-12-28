@@ -1268,24 +1268,30 @@ void CRenderer::RenderOneRoad(CEntity *pEntity) {
 
 void CRenderer::RenderOneNonRoad(CEntity *pEntity) {
   bool ResetColours;
+  const bool isVehicle = pEntity->GetIsTypeVehicle();
 
   if (pEntity->GetIsTypePed() &&
       ((CPed *)pEntity)->GetPedState() == PED_DRIVING)
     return;
 
+  if (isVehicle)
+    PerfMonitorBeginScenePart(PERF_SCENE_PART_CAR_SETUP);
   ResetColours = pEntity->SetupLighting();
 
-  if (pEntity->GetIsTypeVehicle()) {
+  if (isVehicle) {
     CVisibilityPlugins::SetupVehicleVariables(
         (RpClump *)pEntity->GetRwObject());
     CVisibilityPlugins::InitAlphaAtomicList();
     CVehicle *pVehicle = (CVehicle *)pEntity;
     pVehicle->RenderDriverAndPassengers();
     pVehicle->SetupRender();
+    PerfMonitorEndScenePart(PERF_SCENE_PART_CAR_SETUP);
   } else if (!pEntity->m_nFlags.bBackfaceCulled) {
     RwRenderStateSet(rwRENDERSTATECULLMODE, (void *)rwCULLMODECULLNONE);
   }
 
+  if (isVehicle)
+    PerfMonitorBeginScenePart(PERF_SCENE_PART_CAR_DRAW);
   if (CPostEffects::IsVisionFXActive()) {
     if (CPostEffects::m_bNightVision)
       CPostEffects::NightVisionSetLights();
@@ -1297,12 +1303,16 @@ void CRenderer::RenderOneNonRoad(CEntity *pEntity) {
   } else {
     pEntity->Render();
   }
+  if (isVehicle)
+    PerfMonitorEndScenePart(PERF_SCENE_PART_CAR_DRAW);
 
-  if (pEntity->GetIsTypeVehicle()) {
+  if (isVehicle) {
+    PerfMonitorBeginScenePart(PERF_SCENE_PART_CAR_AFTER);
     pEntity->m_nFlags.bImBeingRendered = true;
     CVisibilityPlugins::RenderAlphaAtomics();
     pEntity->m_nFlags.bImBeingRendered = false;
     ((CVehicle *)pEntity)->ResetAfterRender();
+    PerfMonitorEndScenePart(PERF_SCENE_PART_CAR_AFTER);
   } else if (!pEntity->m_nFlags.bBackfaceCulled) {
     RwRenderStateSet(rwRENDERSTATECULLMODE, (void *)rwCULLMODECULLBACK);
   }
