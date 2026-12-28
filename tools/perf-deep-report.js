@@ -228,7 +228,7 @@ if (samples.some((s) => s.draw.batch_meshes !== undefined)) {
   console.log(`building batch/frame: meshes=${
                   fmt(wmean((s) => s.draw.batch_meshes))} ` +
               `draws=${fmt(wmean((s) => s.draw.batch_draws))} ` +
-              `rebuilt_buckets=${fmt(wmean((s) => s.draw.batch_rebuilt))} ` +
+              `rebuilt_runs=${fmt(wmean((s) => s.draw.batch_rebuilt))} ` +
               `uploaded_kb=${fmt(wmean((s) => s.draw.batch_kb))} ` +
               `atomics=${fmt(wmean((s) => s.draw.batch_atomics ?? 0))} ` +
               `runs=${fmt(wmean((s) => s.draw.batch_runs ?? 0))} ` +

@@ -73,9 +73,10 @@ $env:GTASA_PERF_DEEP = "1"         # deep diagnostics (optional, slower)
   (`proc_streaming`, `proc_scripts`, `proc_population`, `proc_world`,
   `proc_camera`, `proc_shadow_vol`, `proc_fx`, `proc_water_pre`, `proc_pad`,
   `proc_pickups`, `proc_carctrl`), real-time shadows (`rt_shadow_cam`,
-  `rt_shadow_post`), prerender steps (`pre_peds`, `pre_rt_shadow`) and
+  `rt_shadow_post`), prerender steps (`pre_peds`, `pre_rt_shadow`),
   conservative visibility occlusion (`vis_build` for the 64x64 software depth
-  grid, `vis_test` for per-entity occlusion tests).
+  grid, `vis_test` for per-entity occlusion tests) and opaque building
+  superbatching (`batch_draw` for merged VB/IB rebuilds and batched draws).
 - Context: resolution, render scale, renderer name on Windows, game state,
   menu/cutscene/area flags, player and camera positions, game clock
   (`clock` with `h`/`m`), weather type/rain/fog, working set and private memory
@@ -87,7 +88,15 @@ $env:GTASA_PERF_DEEP = "1"         # deep diagnostics (optional, slower)
   opaque triangles), `vis_tested` (building entities tested against it) and
   `vis_culled` (entities skipped because every covered cell was strictly
   behind a nearer occluder). `GTASA_VIS_OCCLUSION=0` disables the pass for
-  A/B runs.
+  A/B runs. Opaque building batching (D3D9, `GTASA_BUILDING_BATCH=0` disables
+  it) reports `batch_meshes` (building/dummy/object meshes merged),
+  `batch_draws` (merged chunks drawn), `batch_atomics` (whole atomics queued),
+  `batch_runs` (contiguous opaque runs), `batch_rebuilt` (runs whose merged
+  buffers changed this frame), `batch_kb` (vertex/index bytes uploaded),
+  `batch_prims`/`batch_verts` (submitted by merged draws), and
+  `batch_reject[16]` (per-frame reject counts: type, entity_flags,
+  object_flags, tag, model_info, pipeline, geometry, matrix, local_light,
+  cache, no_opaque, mixed, cache_prim, cache_mesh, cache_no_res, cache_lock).
 - Deep diagnostics (`deep.building`, per-frame averages): building atomics
   entered, atomics with every mesh culled, meshes drawn, translucent meshes,
   unique textures, unique effective state buckets (texture + material colour +
