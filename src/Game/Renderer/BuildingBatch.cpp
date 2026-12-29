@@ -39,7 +39,7 @@ const uint32 kVertexStride = 36; // pos 12 + normal 12 + color 4 + uv 8
 const uint16 kOffNormal = 12;
 const uint16 kOffPrelit = 24;
 const uint16 kOffTex = 28;
-const uint32 kPruneCycles = 240;
+const uint32 kPruneCycles = 4;
 
 struct MeshId {
   uint32 cacheId;
@@ -177,6 +177,20 @@ uint64 g_runKey = 0;
 uint32 g_cycleStamp = 1;
 uint32 g_pruneStamp = 1;
 uint32 g_nextCacheId = 1;
+struct FreeVBEntry {
+  void *vb;
+  uint32 capVerts;
+};
+struct FreeIBEntry {
+  void *ib;
+  uint32 capIndices;
+};
+std::vector<FreeVBEntry> g_freeVBs;
+std::vector<FreeIBEntry> g_freeIBs;
+uint64 g_freeVBBytes = 0;
+uint64 g_freeIBBytes = 0;
+const uint64 kMaxPooledVBBytes = 24ull * 1024ull * 1024ull;
+const uint64 kMaxPooledIBBytes = 8ull * 1024ull * 1024ull;
 int g_toggle = -1;
 
 inline bool FloatBitsEqual(float a, float b) {
@@ -476,17 +490,92 @@ bool FillCacheFromResEntry(AtomicCache *ac, RpGeometry *geometry,
   return true;
 }
 
+void *AcquireVBBuffer(void *dev, uint32 needVerts, uint32 *pCapVerts) {
+  for (size_t i = 0; i < g_freeVBs.size(); i++) {
+    if (g_freeVBs[i].capVerts >= needVerts) {
+      void *vb = g_freeVBs[i].vb;
+      uint32 capVerts = g_freeVBs[i].capVerts;
+      g_freeVBBytes -= (uint64)capVerts * kVertexStride;
+      g_freeVBs[i] = g_freeVBs.back();
+      g_freeVBs.pop_back();
+      *pCapVerts = capVerts;
+      return vb;
+    }
+  }
+  uint32 capVerts = needVerts + needVerts / 4 + 64;
+  IDirect3DVertexBuffer9 *vb = nullptr;
+  if (FAILED(IDirect3DDevice9_CreateVertexBuffer(
+          (IDirect3DDevice9 *)dev, capVerts * kVertexStride,
+          D3DUSAGE_WRITEONLY | D3DUSAGE_DYNAMIC, 0, D3DPOOL_DEFAULT, &vb,
+          nullptr)))
+    return nullptr;
+  *pCapVerts = capVerts;
+  return vb;
+}
+
+void FreeVBBuffer(void *vb, uint32 capVerts) {
+  if (vb == nullptr)
+    return;
+  uint64 bytes = (uint64)capVerts * kVertexStride;
+  if (g_freeVBBytes + bytes <= kMaxPooledVBBytes) {
+    FreeVBEntry e;
+    e.vb = vb;
+    e.capVerts = capVerts;
+    g_freeVBs.push_back(e);
+    g_freeVBBytes += bytes;
+  } else {
+    IDirect3DVertexBuffer9_Release((IDirect3DVertexBuffer9 *)vb);
+  }
+}
+
+void *AcquireIBBuffer(void *dev, uint32 needIndices, uint32 *pCapIndices) {
+  for (size_t i = 0; i < g_freeIBs.size(); i++) {
+    if (g_freeIBs[i].capIndices >= needIndices) {
+      void *ib = g_freeIBs[i].ib;
+      uint32 capIndices = g_freeIBs[i].capIndices;
+      g_freeIBBytes -= (uint64)capIndices * sizeof(uint16);
+      g_freeIBs[i] = g_freeIBs.back();
+      g_freeIBs.pop_back();
+      *pCapIndices = capIndices;
+      return ib;
+    }
+  }
+  uint32 capIndices = needIndices + needIndices / 4 + 128;
+  IDirect3DIndexBuffer9 *ib = nullptr;
+  if (FAILED(IDirect3DDevice9_CreateIndexBuffer(
+          (IDirect3DDevice9 *)dev, capIndices * sizeof(uint16),
+          D3DUSAGE_WRITEONLY | D3DUSAGE_DYNAMIC, D3DFMT_INDEX16,
+          D3DPOOL_DEFAULT, &ib, nullptr)))
+    return nullptr;
+  *pCapIndices = capIndices;
+  return ib;
+}
+
+void FreeIBBuffer(void *ib, uint32 capIndices) {
+  if (ib == nullptr)
+    return;
+  uint64 bytes = (uint64)capIndices * sizeof(uint16);
+  if (g_freeIBBytes + bytes <= kMaxPooledIBBytes) {
+    FreeIBEntry e;
+    e.ib = ib;
+    e.capIndices = capIndices;
+    g_freeIBs.push_back(e);
+    g_freeIBBytes += bytes;
+  } else {
+    IDirect3DIndexBuffer9_Release((IDirect3DIndexBuffer9 *)ib);
+  }
+}
+
 void ReleaseRunBuffers(RunCache *run) {
   if (run->vb != nullptr) {
-    RwD3D9DestroyVertexBuffer(kVertexStride, run->vbCapBytes, run->vb,
-                              run->vbOffset);
+    FreeVBBuffer(run->vb, run->vbCapVerts);
     run->vb = nullptr;
     run->vbOffset = 0;
     run->vbCapBytes = 0;
     run->vbCapVerts = 0;
   }
   if (run->ib != nullptr) {
-    gtaD3D9IndexBufferDestroy((IDirect3DIndexBuffer9 *)run->ib);
+    FreeIBBuffer(run->ib, run->ibCapIndices);
     run->ib = nullptr;
     run->ibCapIndices = 0;
   }
@@ -513,6 +602,10 @@ void ClearDeviceStateOnChange() {
   for (auto &it : g_runs) {
     ForgetRunBuffers(it.second);
   }
+  g_freeVBs.clear();
+  g_freeIBs.clear();
+  g_freeVBBytes = 0;
+  g_freeIBBytes = 0;
 }
 
 AtomicCache *GetAtomicCache(RpAtomic *atomic, RpGeometry *geometry,
@@ -727,38 +820,35 @@ bool RebuildRun(RunCache *run, uint64 *uploadedBytes) {
   if (totalVerts == 0 || totalIndices == 0) {
     return true;
   }
+  void *dev = RwD3D9GetCurrentD3DDevice();
   if (run->vb == nullptr || run->vbCapVerts < totalVerts) {
     if (run->vb != nullptr) {
-      RwD3D9DestroyVertexBuffer(kVertexStride, run->vbCapBytes, run->vb,
-                                run->vbOffset);
+      FreeVBBuffer(run->vb, run->vbCapVerts);
       run->vb = nullptr;
       run->vbCapBytes = 0;
       run->vbCapVerts = 0;
     }
-    uint32 capVerts = totalVerts + totalVerts / 4 + 64;
-    uint32 capBytes = capVerts * kVertexStride;
-    void *vb = nullptr;
-    uint32 offset = 0;
-    if (!RwD3D9CreateVertexBuffer(kVertexStride, capBytes, &vb, &offset)) {
+    uint32 capVerts = 0;
+    void *vb = AcquireVBBuffer(dev, totalVerts, &capVerts);
+    if (vb == nullptr) {
       run->chunks.clear();
       run->buckets.clear();
       return false;
     }
     run->vb = vb;
-    run->vbOffset = offset;
-    run->vbCapBytes = capBytes;
+    run->vbOffset = 0;
+    run->vbCapBytes = capVerts * kVertexStride;
     run->vbCapVerts = capVerts;
   }
   if (run->ib == nullptr || run->ibCapIndices < totalIndices) {
     if (run->ib != nullptr) {
-      gtaD3D9IndexBufferDestroy((IDirect3DIndexBuffer9 *)run->ib);
+      FreeIBBuffer(run->ib, run->ibCapIndices);
       run->ib = nullptr;
       run->ibCapIndices = 0;
     }
-    uint32 capIndices = totalIndices + totalIndices / 4 + 128;
-    IDirect3DIndexBuffer9 *ib = nullptr;
-    if (FAILED(gtaD3D9IndexBufferCreate(capIndices, D3DFMT_INDEX16, &ib)) ||
-        ib == nullptr) {
+    uint32 capIndices = 0;
+    void *ib = AcquireIBBuffer(dev, totalIndices, &capIndices);
+    if (ib == nullptr) {
       run->chunks.clear();
       run->buckets.clear();
       return false;
@@ -768,18 +858,25 @@ bool RebuildRun(RunCache *run, uint64 *uploadedBytes) {
   }
   void *vbLocked = nullptr;
   if (FAILED(IDirect3DVertexBuffer9_Lock(
-          (IDirect3DVertexBuffer9 *)run->vb, run->vbOffset,
-          totalVerts * kVertexStride, &vbLocked, D3DLOCK_NOSYSLOCK)) ||
+          (IDirect3DVertexBuffer9 *)run->vb, 0, 0, &vbLocked,
+          D3DLOCK_DISCARD | D3DLOCK_NOSYSLOCK)) ||
       vbLocked == nullptr) {
+    run->vb = nullptr;
+    run->vbOffset = 0;
+    run->vbCapBytes = 0;
+    run->vbCapVerts = 0;
     run->chunks.clear();
     run->buckets.clear();
     return false;
   }
   void *ibLocked = nullptr;
-  if (FAILED(IDirect3DIndexBuffer9_Lock((IDirect3DIndexBuffer9 *)run->ib, 0, 0,
-                                        &ibLocked, D3DLOCK_NOSYSLOCK)) ||
+  if (FAILED(IDirect3DIndexBuffer9_Lock(
+          (IDirect3DIndexBuffer9 *)run->ib, 0, 0, &ibLocked,
+          D3DLOCK_DISCARD | D3DLOCK_NOSYSLOCK)) ||
       ibLocked == nullptr) {
     IDirect3DVertexBuffer9_Unlock((IDirect3DVertexBuffer9 *)run->vb);
+    run->ib = nullptr;
+    run->ibCapIndices = 0;
     run->chunks.clear();
     run->buckets.clear();
     return false;
@@ -1225,7 +1322,7 @@ void CBuildingBatch::Flush() {
     streams[0].managed = TRUE;
     _rwD3D9SetStreams(streams, FALSE);
 
-    const uint32 vbBase = run->vbOffset / kVertexStride;
+    const uint32 vbBase = 0;
     uint32 lastLayoutMask = 0xFFFFFFFFu;
     uint32 lastLightFlags = 0xFFFFFFFFu;
     bool lighting = false;
