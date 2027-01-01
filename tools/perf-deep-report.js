@@ -232,6 +232,7 @@ if (samples.some((s) => s.draw.batch_meshes !== undefined)) {
               `uploaded_kb=${fmt(wmean((s) => s.draw.batch_kb))} ` +
               `atomics=${fmt(wmean((s) => s.draw.batch_atomics ?? 0))} ` +
               `runs=${fmt(wmean((s) => s.draw.batch_runs ?? 0))} ` +
+              `fallback=${fmt(wmean((s) => s.draw.batch_fallback ?? 0))} ` +
               `prims=${fmt(wmean((s) => s.draw.batch_prims ?? 0), 0)} ` +
               `verts=${fmt(wmean((s) => s.draw.batch_verts ?? 0), 0)}`);
   if (samples.some((s) => Array.isArray(s.draw.batch_reject))) {

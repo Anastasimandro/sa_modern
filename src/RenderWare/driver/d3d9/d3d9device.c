@@ -62,6 +62,7 @@ struct _rwD3D9LightCacheEntry {
 /* The game calls this when the device has been reset
  * (D3D9RestoreDeviceCallback) */
 typedef void (*rwD3D9DeviceRestoreCallBack)(void);
+typedef void (*rwD3D9DeviceReleaseCallBack)(void);
 
 /* xmmintrin.h's, which this compiler has as intrinsics but not the header */
 unsigned int __cdecl _mm_getcsr(void);
@@ -209,6 +210,7 @@ RwBool _rwD3D9CPUSupportsSSE = FALSE;
 RwBool _rwD3D9CPUSupportsSSE2 = FALSE;
 RwBool _rwD3D9CPUSupports3DNow = FALSE;
 static rwD3D9DeviceRestoreCallBack D3D9RestoreDeviceCallback = NULL;
+static rwD3D9DeviceReleaseCallBack D3D9ReleaseDeviceCallback = NULL;
 
 void _rwD3D9SetDepthStencilSurface(void *surface) {
   if (CurrentDepthStencilSurface != surface) {
@@ -2203,6 +2205,10 @@ void PortRenderScaleEndScene(void) {
 
 static RwBool D3D9DeviceReleaseVideoMemory(void) {
   RwUInt32 n;
+
+  if (D3D9ReleaseDeviceCallback != NULL) {
+    D3D9ReleaseDeviceCallback();
+  }
 
   D3D9ClearCacheShaders();
   D3D9ClearCacheMatrix();
@@ -4386,6 +4392,14 @@ void _rwD3D9DeviceSetRestoreCallback(rwD3D9DeviceRestoreCallBack callback) {
 
 rwD3D9DeviceRestoreCallBack _rwD3D9DeviceGetRestoreCallback(void) {
   return D3D9RestoreDeviceCallback;
+}
+
+void _rwD3D9DeviceSetReleaseCallback(rwD3D9DeviceReleaseCallBack callback) {
+  D3D9ReleaseDeviceCallback = callback;
+}
+
+rwD3D9DeviceReleaseCallBack _rwD3D9DeviceGetReleaseCallback(void) {
+  return D3D9ReleaseDeviceCallback;
 }
 
 /* The Display Mode's Borderless (#5808): the window's client area as the device

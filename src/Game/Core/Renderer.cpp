@@ -1111,6 +1111,18 @@ void CRenderer::RenderEverythingBarRoads() {
 
   CBuildingBatch::BeginPass();
 
+  // A run whose composition changed has to be drawn somehow. When the batch
+  // cannot reuse its buffers it hands the queued entities back so they take
+  // the original per-entity path (same order, same state).
+  auto flushBatch = [&]() -> bool {
+    if (!CBuildingBatch::Flush())
+      return false;
+    for (int i = 0; i < CBuildingBatch::PendingEntityCount(); i++)
+      RenderOneNonRoad(CBuildingBatch::PendingEntity(i));
+    CBuildingBatch::FinishFallback();
+    return true;
+  };
+
   for (int32 i = 0; i < ms_nNoOfVisibleEntities; i++) {
     CEntity *pEntity = ms_aVisibleEntityPtrs[i];
     if (pEntity->GetIsTypeBuilding() &&
@@ -1184,10 +1196,12 @@ void CRenderer::RenderEverythingBarRoads() {
       pEntity->UpdateStreamingUsage();
       continue;
     }
-    CBuildingBatch::Flush();
+    const bool fallback = flushBatch();
     if (queueResult == CBuildingBatch::QUEUE_PARTIAL) {
-      RenderOneNonRoad(pEntity);
-      CBuildingBatch::EndEntity();
+      if (!fallback) {
+        RenderOneNonRoad(pEntity);
+        CBuildingBatch::EndEntity();
+      }
       continue;
     }
 
@@ -1199,7 +1213,7 @@ void CRenderer::RenderEverythingBarRoads() {
     RenderOneNonRoad(pEntity);
   }
 
-  CBuildingBatch::Flush();
+  flushBatch();
 
   float oldZShift = Scene.camera->zShift;
   RwCameraEndUpdate(Scene.camera);
@@ -1215,15 +1229,17 @@ void CRenderer::RenderEverythingBarRoads() {
       pEntity->UpdateStreamingUsage();
       continue;
     }
-    CBuildingBatch::Flush();
+    const bool fallback = flushBatch();
     if (queueResult == CBuildingBatch::QUEUE_PARTIAL) {
-      RenderOneNonRoad(pEntity);
-      CBuildingBatch::EndEntity();
+      if (!fallback) {
+        RenderOneNonRoad(pEntity);
+        CBuildingBatch::EndEntity();
+      }
       continue;
     }
     RenderOneNonRoad(pEntity);
   }
-  CBuildingBatch::Flush();
+  flushBatch();
 
   RwCameraEndUpdate(Scene.camera);
   Scene.camera->zShift = oldZShift;

@@ -76,6 +76,7 @@ struct PerfCounters {
   uint64_t batchVertices;
   uint64_t batchAtomics;
   uint64_t batchRuns;
+  uint64_t batchFallback;
   uint64_t batchReject[16];
   uint64_t scenePartUs[PERF_SCENE_PART_COUNT];
   uint64_t scenePartDraws[PERF_SCENE_PART_COUNT];
@@ -383,6 +384,7 @@ void AddCounters(PerfCounters *to, const PerfCounters *from) {
   to->batchVertices += from->batchVertices;
   to->batchAtomics += from->batchAtomics;
   to->batchRuns += from->batchRuns;
+  to->batchFallback += from->batchFallback;
   for (int i = 0; i < 16; i++) {
     to->batchReject[i] += from->batchReject[i];
   }
@@ -687,7 +689,8 @@ void WriteCountersJson(FILE *file, const PerfCounters *c, int frames) {
       "\"batch_meshes\":%.2f,\"batch_draws\":%.2f,"
       "\"batch_rebuilt\":%.2f,\"batch_kb\":%.2f,"
       "\"batch_prims\":%.2f,\"batch_verts\":%.2f,"
-      "\"batch_atomics\":%.2f,\"batch_runs\":%.2f,\"batch_reject\":[",
+      "\"batch_atomics\":%.2f,\"batch_runs\":%.2f,\"batch_fallback\":%.2f,"
+      "\"batch_reject\":[",
       AvgCount(c->drawCalls, frames), AvgCount(c->primitives, frames),
       AvgCount(c->vertices, frames), AvgCount(c->indices, frames),
       AvgCount(c->upDraws, frames), AvgCount(c->culledMeshes, frames),
@@ -698,7 +701,8 @@ void WriteCountersJson(FILE *file, const PerfCounters *c, int frames) {
       AvgCount(c->batchDraws, frames), AvgCount(c->batchRebuilt, frames),
       ((double)c->batchBytes / 1024.0) / (frames > 0 ? (double)frames : 1.0),
       AvgCount(c->batchPrimitives, frames), AvgCount(c->batchVertices, frames),
-      AvgCount(c->batchAtomics, frames), AvgCount(c->batchRuns, frames));
+      AvgCount(c->batchAtomics, frames), AvgCount(c->batchRuns, frames),
+      AvgCount(c->batchFallback, frames));
   for (int i = 0; i < 16; i++) {
     fprintf(file, "%s%.2f", i ? "," : "", AvgCount(c->batchReject[i], frames));
   }
@@ -1584,6 +1588,12 @@ void PerfMonitorAddBuildingBatch(int meshes, int draws, int rebuilt,
     gCurrentFrame.counters.batchPrimitives += primitives;
     gCurrentFrame.counters.batchVertices += vertices;
     gCurrentFrame.counters.batchRuns++;
+  }
+}
+
+void PerfMonitorCountBatchFallback(int entities) {
+  if (PerfMonitorEnabled) {
+    gCurrentFrame.counters.batchFallback += (uint64_t)entities;
   }
 }
 

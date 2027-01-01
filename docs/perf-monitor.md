@@ -92,7 +92,9 @@ $env:GTASA_PERF_DEEP = "1"         # deep diagnostics (optional, slower)
   it) reports `batch_meshes` (building/dummy/object meshes merged),
   `batch_draws` (merged chunks drawn), `batch_atomics` (whole atomics queued),
   `batch_runs` (contiguous opaque runs), `batch_rebuilt` (runs whose merged
-  buffers changed this frame), `batch_kb` (vertex/index bytes uploaded),
+  buffers changed this frame), `batch_fallback` (queued entities redrawn
+  through the original path because the run could not be reused yet),
+  `batch_kb` (vertex/index bytes uploaded),
   `batch_prims`/`batch_verts` (submitted by merged draws), and
   `batch_reject[16]` (per-frame reject counts: type, entity_flags,
   object_flags, tag, model_info, pipeline, geometry, matrix, local_light,

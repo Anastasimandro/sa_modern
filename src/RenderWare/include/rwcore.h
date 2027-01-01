@@ -1083,6 +1083,7 @@ struct RwRaster {
 };
 
 typedef void (*rwD3D9DeviceRestoreCallBack)(void);
+typedef void (*rwD3D9DeviceReleaseCallBack)(void);
 
 struct _rwPalQuantRGBABox {
   RwInt32 col0[4];
@@ -1537,6 +1538,8 @@ RxRenderStateVector *
 RxRenderStateVectorSetDefaultRenderStateVector(RxRenderStateVector *rsvp);
 rwD3D9DeviceRestoreCallBack _rwD3D9DeviceGetRestoreCallback(void);
 void _rwD3D9DeviceSetRestoreCallback(rwD3D9DeviceRestoreCallBack callback);
+rwD3D9DeviceReleaseCallBack _rwD3D9DeviceGetReleaseCallback(void);
+void _rwD3D9DeviceSetReleaseCallback(rwD3D9DeviceReleaseCallBack callback);
 void _rwD3D9DrawIndexedPrimitive(RwUInt32 primitiveType,
                                  RwInt32 baseVertexIndex, RwUInt32 minIndex,
                                  RwUInt32 numVertices, RwUInt32 startIndex,

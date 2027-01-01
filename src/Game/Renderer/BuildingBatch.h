@@ -24,5 +24,12 @@ public:
   static void EndEntity();
   static bool ShouldSkipMesh(const void *atomic, int meshIndex);
   static bool IsSkipActive();
-  static void Flush();
+
+  // Returns true when the queued entities were left undrawn on purpose. The
+  // renderer must draw them, in order, through the original path, and then
+  // call FinishFallback(). QUEUE_PARTIAL is included in the queued list.
+  static bool Flush();
+  static int PendingEntityCount();
+  static CEntity *PendingEntity(int index);
+  static void FinishFallback();
 };

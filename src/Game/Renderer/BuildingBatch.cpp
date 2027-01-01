@@ -46,6 +46,11 @@ struct MeshId {
   uint32 version;
   uint16 meshIndex;
   uint16 pad;
+
+  bool operator==(const MeshId &o) const {
+    return cacheId == o.cacheId && version == o.version &&
+           meshIndex == o.meshIndex;
+  }
 };
 
 struct StateKey {
@@ -149,6 +154,9 @@ struct RunCache {
   uint32 meshCount;
   uint64_t builtStateHash;
   std::vector<MeshId> builtIds;
+  uint64_t pendingStateHash;
+  std::vector<MeshId> pendingIds;
+  uint32 pendingStamp;
   std::vector<RunBucket> buckets;
   std::vector<DrawChunk> chunks;
   void *vb;
@@ -177,6 +185,8 @@ uint64 g_runKey = 0;
 uint32 g_cycleStamp = 1;
 uint32 g_pruneStamp = 1;
 uint32 g_nextCacheId = 1;
+rwD3D9DeviceReleaseCallBack g_savedDeviceReleaseCallback = nullptr;
+bool g_deviceReleaseCallbackInstalled = false;
 struct FreeVBEntry {
   void *vb;
   uint32 capVerts;
@@ -584,12 +594,18 @@ void ReleaseRunBuffers(RunCache *run) {
   run->builtIds.clear();
 }
 
-void ForgetRunBuffers(RunCache *run) {
-  run->vb = nullptr;
+void DropRunBuffers(RunCache *run) {
+  if (run->vb != nullptr) {
+    IDirect3DVertexBuffer9_Release((IDirect3DVertexBuffer9 *)run->vb);
+    run->vb = nullptr;
+  }
+  if (run->ib != nullptr) {
+    IDirect3DIndexBuffer9_Release((IDirect3DIndexBuffer9 *)run->ib);
+    run->ib = nullptr;
+  }
   run->vbOffset = 0;
   run->vbCapBytes = 0;
   run->vbCapVerts = 0;
-  run->ib = nullptr;
   run->ibCapIndices = 0;
   run->chunks.clear();
   run->buckets.clear();
@@ -600,12 +616,33 @@ void ClearDeviceStateOnChange() {
   for (int i = 0; i < 4; i++)
     g_layoutDecls[i] = nullptr;
   for (auto &it : g_runs) {
-    ForgetRunBuffers(it.second);
+    DropRunBuffers(it.second);
+  }
+  for (size_t i = 0; i < g_freeVBs.size(); i++) {
+    IDirect3DVertexBuffer9_Release((IDirect3DVertexBuffer9 *)g_freeVBs[i].vb);
+  }
+  for (size_t i = 0; i < g_freeIBs.size(); i++) {
+    IDirect3DIndexBuffer9_Release((IDirect3DIndexBuffer9 *)g_freeIBs[i].ib);
   }
   g_freeVBs.clear();
   g_freeIBs.clear();
   g_freeVBBytes = 0;
   g_freeIBBytes = 0;
+}
+
+void BuildingBatchDeviceReleaseCallback() {
+  if (g_savedDeviceReleaseCallback != nullptr)
+    g_savedDeviceReleaseCallback();
+  ClearDeviceStateOnChange();
+  g_lastDevice = nullptr;
+}
+
+void EnsureDeviceReleaseCallback() {
+  if (g_deviceReleaseCallbackInstalled)
+    return;
+  g_savedDeviceReleaseCallback = _rwD3D9DeviceGetReleaseCallback();
+  _rwD3D9DeviceSetReleaseCallback(BuildingBatchDeviceReleaseCallback);
+  g_deviceReleaseCallbackInstalled = true;
 }
 
 AtomicCache *GetAtomicCache(RpAtomic *atomic, RpGeometry *geometry,
@@ -831,8 +868,7 @@ bool RebuildRun(RunCache *run, uint64 *uploadedBytes) {
     uint32 capVerts = 0;
     void *vb = AcquireVBBuffer(dev, totalVerts, &capVerts);
     if (vb == nullptr) {
-      run->chunks.clear();
-      run->buckets.clear();
+      DropRunBuffers(run);
       return false;
     }
     run->vb = vb;
@@ -849,8 +885,7 @@ bool RebuildRun(RunCache *run, uint64 *uploadedBytes) {
     uint32 capIndices = 0;
     void *ib = AcquireIBBuffer(dev, totalIndices, &capIndices);
     if (ib == nullptr) {
-      run->chunks.clear();
-      run->buckets.clear();
+      DropRunBuffers(run);
       return false;
     }
     run->ib = ib;
@@ -861,12 +896,7 @@ bool RebuildRun(RunCache *run, uint64 *uploadedBytes) {
           (IDirect3DVertexBuffer9 *)run->vb, 0, 0, &vbLocked,
           D3DLOCK_DISCARD | D3DLOCK_NOSYSLOCK)) ||
       vbLocked == nullptr) {
-    run->vb = nullptr;
-    run->vbOffset = 0;
-    run->vbCapBytes = 0;
-    run->vbCapVerts = 0;
-    run->chunks.clear();
-    run->buckets.clear();
+    DropRunBuffers(run);
     return false;
   }
   void *ibLocked = nullptr;
@@ -875,10 +905,7 @@ bool RebuildRun(RunCache *run, uint64 *uploadedBytes) {
           D3DLOCK_DISCARD | D3DLOCK_NOSYSLOCK)) ||
       ibLocked == nullptr) {
     IDirect3DVertexBuffer9_Unlock((IDirect3DVertexBuffer9 *)run->vb);
-    run->ib = nullptr;
-    run->ibCapIndices = 0;
-    run->chunks.clear();
-    run->buckets.clear();
+    DropRunBuffers(run);
     return false;
   }
   uint8 *dstVerts = (uint8 *)vbLocked;
@@ -975,6 +1002,8 @@ bool CBuildingBatch::IsEnabled() {
     g_toggle =
         (value == nullptr || value[0] == '\0' || value[0] != '0') ? 1 : 0;
   }
+  if (g_toggle != 0)
+    EnsureDeviceReleaseCallback();
   return g_toggle != 0;
 }
 
@@ -1220,19 +1249,16 @@ int CBuildingBatch::QueueEntity(CEntity *pEntity) {
   return QUEUE_PARTIAL;
 }
 
-void CBuildingBatch::Flush() {
+bool CBuildingBatch::Flush() {
   if (!IsEnabled() || g_frameBuckets.empty()) {
     g_frameEntities.clear();
-    return;
+    return false;
   }
   PerfMonitorBeginScenePart(PERF_SCENE_PART_BATCH_DRAW);
   void *dev = RwD3D9GetCurrentD3DDevice();
   if (dev != g_lastDevice) {
     ClearDeviceStateOnChange();
     g_lastDevice = dev;
-  }
-  for (size_t i = 0; i < g_frameEntities.size(); i++) {
-    g_frameEntities[i]->m_nFlags.bImBeingRendered = true;
   }
 
   RunCache *run = nullptr;
@@ -1245,6 +1271,8 @@ void CBuildingBatch::Flush() {
     run->lastUsedCycle = g_pruneStamp;
     run->meshCount = 0;
     run->builtStateHash = 0;
+    run->pendingStateHash = 0;
+    run->pendingStamp = 0;
     run->vb = nullptr;
     run->vbOffset = 0;
     run->vbCapBytes = 0;
@@ -1291,18 +1319,47 @@ void CBuildingBatch::Flush() {
   uint64_t uploadedBytes = 0;
   uint64_t totalPrimitives = 0;
   uint64_t totalVertices = 0;
-  if (!same || run->vb == nullptr || run->ib == nullptr) {
+
+  const bool haveBuffers = run->vb != nullptr && run->ib != nullptr;
+  bool fallback = false;
+  if (same) {
+    run->pendingStamp = 0;
+    run->pendingIds.clear();
+  } else if (haveBuffers) {
+    // The run changes constantly while the camera or traffic moves. Rebuild
+    // only after the same new composition has been seen twice in a row;
+    // otherwise draw the queued entities through the original path. The
+    // previous pass pins the upper bound on the rebuild rate to one pass.
+    const bool repeated = run->pendingStamp != 0 &&
+                          run->pendingStamp + 1 == g_pruneStamp &&
+                          run->pendingStateHash == stateHash &&
+                          run->pendingIds == g_compareIds;
+    if (!repeated) {
+      run->pendingStateHash = stateHash;
+      run->pendingIds = g_compareIds;
+      run->pendingStamp = g_pruneStamp;
+      fallback = true;
+    }
+  }
+  if (!fallback && (!same || !haveBuffers)) {
     if (!RebuildRun(run, &uploadedBytes)) {
+      fallback = true;
+    } else {
       run->builtIds = g_compareIds;
       run->builtStateHash = stateHash;
-      g_frameEntities.clear();
-      g_frameBuckets.clear();
-      PerfMonitorEndScenePart(PERF_SCENE_PART_BATCH_DRAW);
-      return;
+      run->pendingStamp = 0;
+      run->pendingIds.clear();
+      rebuilt = 1;
     }
-    run->builtIds = g_compareIds;
-    run->builtStateHash = stateHash;
-    rebuilt = 1;
+  }
+  if (fallback) {
+    EndEntity();
+    PerfMonitorEndScenePart(PERF_SCENE_PART_BATCH_DRAW);
+    return true;
+  }
+
+  for (size_t i = 0; i < g_frameEntities.size(); i++) {
+    g_frameEntities[i]->m_nFlags.bImBeingRendered = true;
   }
   totalMeshes = (int)run->meshCount;
   if (!run->buckets.empty() && !run->chunks.empty()) {
@@ -1421,6 +1478,33 @@ void CBuildingBatch::Flush() {
   PerfMonitorEndScenePart(PERF_SCENE_PART_BATCH_DRAW);
 }
 
+int CBuildingBatch::PendingEntityCount() {
+  return (int)g_frameEntities.size();
+}
+
+CEntity *CBuildingBatch::PendingEntity(int index) {
+  if (index < 0 || index >= (int)g_frameEntities.size())
+    return nullptr;
+  return g_frameEntities[index];
+}
+
+void CBuildingBatch::FinishFallback() {
+  EndEntity();
+  for (size_t i = 0; i < g_frameEntities.size(); i++) {
+    g_frameEntities[i]->m_nFlags.bImBeingRendered = false;
+  }
+  for (size_t i = 0; i < g_frameBuckets.size(); i++) {
+    g_frameBuckets[i]->refs.clear();
+  }
+  PerfMonitorCountBatchFallback((int)g_frameEntities.size());
+  g_frameBuckets.clear();
+  g_frameEntities.clear();
+  g_cycleStamp++;
+  if (g_cycleStamp == 0)
+    g_cycleStamp = 1;
+  g_runKey = 0;
+}
+
 #else
 
 bool CBuildingBatch::IsEnabled() { return false; }
@@ -1437,6 +1521,12 @@ bool CBuildingBatch::IsSkipActive() { return false; }
 
 int CBuildingBatch::QueueEntity(CEntity *) { return QUEUE_NONE; }
 
-void CBuildingBatch::Flush() {}
+bool CBuildingBatch::Flush() { return false; }
+
+int CBuildingBatch::PendingEntityCount() { return 0; }
+
+CEntity *CBuildingBatch::PendingEntity(int) { return nullptr; }
+
+void CBuildingBatch::FinishFallback() {}
 
 #endif
