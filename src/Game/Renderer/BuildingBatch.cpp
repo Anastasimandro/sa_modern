@@ -900,9 +900,9 @@ bool RebuildRun(RunCache *run, uint64 *uploadedBytes) {
     return false;
   }
   void *ibLocked = nullptr;
-  if (FAILED(IDirect3DIndexBuffer9_Lock(
-          (IDirect3DIndexBuffer9 *)run->ib, 0, 0, &ibLocked,
-          D3DLOCK_DISCARD | D3DLOCK_NOSYSLOCK)) ||
+  if (FAILED(IDirect3DIndexBuffer9_Lock((IDirect3DIndexBuffer9 *)run->ib, 0, 0,
+                                        &ibLocked,
+                                        D3DLOCK_DISCARD | D3DLOCK_NOSYSLOCK)) ||
       ibLocked == nullptr) {
     IDirect3DVertexBuffer9_Unlock((IDirect3DVertexBuffer9 *)run->vb);
     DropRunBuffers(run);
@@ -1330,10 +1330,9 @@ bool CBuildingBatch::Flush() {
     // only after the same new composition has been seen twice in a row;
     // otherwise draw the queued entities through the original path. The
     // previous pass pins the upper bound on the rebuild rate to one pass.
-    const bool repeated = run->pendingStamp != 0 &&
-                          run->pendingStamp + 1 == g_pruneStamp &&
-                          run->pendingStateHash == stateHash &&
-                          run->pendingIds == g_compareIds;
+    const bool repeated =
+        run->pendingStamp != 0 && run->pendingStamp + 1 == g_pruneStamp &&
+        run->pendingStateHash == stateHash && run->pendingIds == g_compareIds;
     if (!repeated) {
       run->pendingStateHash = stateHash;
       run->pendingIds = g_compareIds;
@@ -1478,9 +1477,7 @@ bool CBuildingBatch::Flush() {
   PerfMonitorEndScenePart(PERF_SCENE_PART_BATCH_DRAW);
 }
 
-int CBuildingBatch::PendingEntityCount() {
-  return (int)g_frameEntities.size();
-}
+int CBuildingBatch::PendingEntityCount() { return (int)g_frameEntities.size(); }
 
 CEntity *CBuildingBatch::PendingEntity(int index) {
   if (index < 0 || index >= (int)g_frameEntities.size())
