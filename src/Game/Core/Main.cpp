@@ -1087,7 +1087,27 @@ void FrontendIdle() {
   DoRWStuffEndOfFrame();
 }
 
+// ---- scene hook's benchmark (port/linux/tools/scene-hook.patch): the
+// phases' times of Idle's last frame, CLOCK_MONOTONIC ns, read by
+// CGame::Process's hook ($GTASA_SCENE_BENCH) ----
+#if defined(PLATFORM_LINUX)
+unsigned long long PortNanoseconds();
+unsigned long long gBenchStamp[8];
+#define BENCH_STAMP(i) (gBenchStamp[i] = PortNanoseconds())
+#elif defined(_WIN32)
+// the Windows exes': RWMBR's QueryPerformanceCounter clock (RenderQueue.cpp)
+unsigned long long RQ_Nanoseconds();
+unsigned long long gBenchStamp[8];
+#define BENCH_STAMP(i) (gBenchStamp[i] = RQ_Nanoseconds())
+#else
+#define BENCH_STAMP(i) ((void)0)
+#endif
+// the commands queued, by RQCommand (RenderQueue.h counts them). Here and not
+// in RQDraw.cpp, so that the headless build, which has no render queue, links
+unsigned long long gBenchCommands[64];
+
 void Idle(void *param) {
+  BENCH_STAMP(0);
   // A fix of PC's own frame pacing (#4932, GTA_FIXES: docs/decompiling.md).
   // GetCurrentTimeInMilleseconds is the time since the last CTimer::Update, not
   // a clock, so PC's test below compares it with the previous frame's length:
@@ -1110,12 +1130,15 @@ void Idle(void *param) {
 
   CPointLights::InitForFrame();
 
+  BENCH_STAMP(1);
   CGame::Process();
   CPerfOverlay::Process(); // #6075: its key, after the pads' update
+  BENCH_STAMP(2);
 
   AudioEngine.Service();
 
   SetLightsWithTimeOfDayColour(Scene.world);
+  BENCH_STAMP(3);
 
   if (param == nullptr)
     return;
@@ -1144,6 +1167,7 @@ void Idle(void *param) {
     CPerfOverlay::EndShadowMap();
 
     CMirrors::BeforeMainRender();
+    BENCH_STAMP(4);
 
     // Render Scale (#5816, Frontend_PC.cpp's GetRenderScale): the 3D scene from
     // its clear to the motion blur at the setting's scale times the screen's
@@ -1208,6 +1232,7 @@ void Idle(void *param) {
 
     CPerfOverlay::SetStage(PORT_STAGE_HUD); // stagetimes
     Render2dStuff();
+    BENCH_STAMP(5);
   } else {
     CPerfOverlay::SetStage(PORT_STAGE_HUD); // stagetimes: the menu's frame
     // F12's screenshot (#5829): with Render Scale above 1, the menu or the dark
@@ -1248,7 +1273,9 @@ void Idle(void *param) {
   // not PC's (#6075): the performance overlay, over everything during play
   CPerfOverlay::Draw();
 
+  BENCH_STAMP(6);
   DoRWStuffEndOfFrame();
+  BENCH_STAMP(7);
 }
 
 void DiscordPresenceProcess(); // port/linux/platform/discord_presence.cpp's:

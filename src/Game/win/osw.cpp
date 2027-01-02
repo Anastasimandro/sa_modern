@@ -431,6 +431,16 @@ char *InitUserDirectories() {
   static int32 gUserFolderState; // the fix's own: 0 not chosen yet, 1 one that
                                  // can be written, 2 none can
 
+  // scene hook: $GTASA_SCENE_USERDIR, a user folder of the run's own
+  // (gta_sa.set, the saves), so a run on a machine someone plays on neither
+  // reads their settings nor writes their folder (made, with its Gallery and
+  // User Tracks, below as any other), and nothing is copied into it
+  if (gUserFolderState == 0 && getenv("GTASA_SCENE_USERDIR")) {
+    strncpy(gUserFilesDir, getenv("GTASA_SCENE_USERDIR"),
+            sizeof(gUserFilesDir) - 1);
+    gUserFolderState = 1;
+  }
+
   if (gUserFolderState == 0) {
     std::vector<CUserFolder::Candidate> candidates =
         CUserFolder::GetCandidates();
@@ -1704,7 +1714,13 @@ void MenuSetRenderer(int32 Renderer) {
 // this start's renderer in the place of the saved one, which the dialog's OK
 // saves as usual. Any other value is no choice
 static RwBool RendererFromEnvironment(char *name, DWORD size) {
-  DWORD length = GetEnvironmentVariableA("GTASA_RENDERER", name, size);
+  // scene hook: $GTASA_SCENE_RENDERER, the renderer for this run (d3d9, opengl,
+  // vulkan), in the place of the saved one and of a crash's Direct3D 9
+  const char *variable =
+      GetEnvironmentVariableA("GTASA_SCENE_RENDERER", NULL, 0)
+          ? "GTASA_SCENE_RENDERER"
+          : "GTASA_RENDERER";
+  DWORD length = GetEnvironmentVariableA(variable, name, size);
 
   if (length == 0 || length >= size || RendererIndex(name) < 0) {
     name[0] = '\0';
@@ -2418,6 +2434,9 @@ INT_PTR CALLBACK DialogFunc(HWND hDlg, UINT message, WPARAM wParam,
   switch (message) {
   case WM_INITDIALOG:
     DialogInitDialog(hDlg, message, wParam, lParam);
+    if (getenv("GTASA_SCENE_NODIALOG")) // scene hook: the dialog's choices as
+                                        // they are, OK at once
+      PostMessageA(hDlg, WM_COMMAND, MAKEWPARAM(IDOK, BN_CLICKED), 0);
     return FALSE;
 
   case WM_COMMAND:
@@ -5072,6 +5091,19 @@ int WINAPI WinMain(HINSTANCE instance, HINSTANCE prevInstance, LPSTR cmdLine,
             RsEventHandler(rsFRONTENDIDLE, NULL);
           }
 
+          // scene hook: $GTASA_SCENE leaves the menu at once as the port's
+          // $GTASA_PORT_PLAY does (the user pause ended, the brightness's ramp
+          // set: $GTASA_SCENE_BRIGHTNESS, the menu's 0-384, or the saved)
+          if (getenv("GTASA_SCENE") && FrontEndMenuManager.m_bMenuActive) {
+            FrontEndMenuManager.m_bMenuActive = false;
+            CTimer::EndUserPause();
+            if (getenv("GTASA_SCENE_BRIGHTNESS"))
+              FrontEndMenuManager.m_PrefsBrightness =
+                  atoi(getenv("GTASA_SCENE_BRIGHTNESS"));
+            gamma.setGamma(FrontEndMenuManager.m_PrefsBrightness /
+                               BRIGHTNESS_GAMMA_SCALE,
+                           true);
+          }
           if (FrontEndMenuManager.m_bMenuActive &&
               !FrontEndMenuManager.WantsToLoad) {
             break;

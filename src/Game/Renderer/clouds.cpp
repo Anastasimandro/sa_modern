@@ -23,6 +23,7 @@
 #include "weather.h"
 #include "zonecull.h"
 #include <rpworld.h>
+#include <stdlib.h>
 #include <string.h>
 
 // Direct3D 9's d3d9.h (the Windows SDK's) for the moon's alpha-only colour
@@ -1697,6 +1698,9 @@ void CClouds::MovingFog_Update() {
 }
 
 void CClouds::MovingFogRender() {
+  if (getenv("GTASA_NO_MOVINGFOG")) // scene hook (lx33's toggle, #4711): the
+                                    // moving fog's random sprites off
+    return;
   if (MovingFog_GetFXIntensity() == 0.0f)
     return;
 

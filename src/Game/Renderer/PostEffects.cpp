@@ -26,6 +26,7 @@
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <time.h>
 // the original's file works out Camera.h and handlingMgr.h's constants at
 // startup (854750-8547f0, #383)
@@ -652,6 +653,30 @@ void CPostEffects::ScriptDarknessFilterSwitch(bool n, Int32 alpha) {
 void CPostEffects::ScriptCCTVSwitch(bool n) { m_bCCTV = n; }
 
 void CPostEffects::Render() {
+  // side-by-side scene hook (port/linux/tools/scene-hook.patch):
+  // $GTASA_SCENE_FX, every effect forced again at the start of the effects' own
+  // pass (CGame::Process's hook sets the visions for the world's pass): night,
+  // infrared, heathaze, speed, darkness, grain, water (the ripple above water),
+  // radiosity, cctv, fog. rand is seeded alike every frame, so the heat haze's
+  // random shifts are the same sequence in both builds (the grain reseeds
+  // itself from the clock). Written as expressions, with no block and no
+  // static: a block or a static here renumbers Render's own statics' names
+  // (?HK@...), and the matching link keys .data on them
+  const char *sceneFx = getenv("GTASA_SCENE_FX");
+  sceneFx && (m_bNightVision = strcmp(sceneFx, "night") == 0,
+              m_bInfraredVision = strcmp(sceneFx, "infrared") == 0,
+              m_bHeatHazeFX = strcmp(sceneFx, "heathaze") == 0,
+              m_bSpeedFXTestMode = strcmp(sceneFx, "speed") == 0,
+              m_bSpeedFXUserFlag = m_bSpeedFXUserFlag || m_bSpeedFXTestMode,
+              m_bSpeedFXUserFlagCurrentFrame =
+                  m_bSpeedFXUserFlagCurrentFrame || m_bSpeedFXTestMode,
+              m_bDarknessFilter = strcmp(sceneFx, "darkness") == 0,
+              m_DarknessFilterAlpha = m_DarknessFilterAlphaDefault,
+              m_bGrainEnable = strcmp(sceneFx, "grain") == 0,
+              m_waterEnable = strcmp(sceneFx, "water") == 0,
+              m_bRadiosity = strcmp(sceneFx, "radiosity") == 0,
+              m_bCCTV = strcmp(sceneFx, "cctv") == 0,
+              m_bFog = strcmp(sceneFx, "fog") == 0, srand(4464), 0);
   if (m_bDisableAllPostEffect)
     return;
 

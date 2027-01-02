@@ -21,6 +21,7 @@
 #include <pthread.h>
 #include <sched.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
 #include <time.h>
@@ -289,6 +290,13 @@ int CdStreamRead(int cid, void *pBuffer, unsigned int posn, unsigned int size) {
   queue[queueLast] = cid;
   queueLast = (queueLast + 1) % (numChannels + 1);
   pthread_cond_signal(&queued);
+  // side-by-side scene hook: $GTASA_SCENE_REPEATABLE ends every read before
+  // CdStreamRead returns, so the streamer never finds one still in flight
+  // (CStreaming::IsVeryBusy, ProcessLoadingChannel) and loads on the same
+  // frames
+  static int repeatable = getenv("GTASA_SCENE_REPEATABLE") ? 1 : 0;
+  while (repeatable && channel.size)
+    pthread_cond_wait(&done, &lock);
   pthread_mutex_unlock(&lock);
   return 1;
 }

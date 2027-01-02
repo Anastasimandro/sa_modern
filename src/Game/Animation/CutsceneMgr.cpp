@@ -12,6 +12,7 @@
 #include "../Renderer/Streaming.h"
 #include "../Weapons/WeaponInfo.h"
 #include "../win/osw.h"
+#include <stdlib.h>
 #include <string.h>
 // the original's file works out Camera.h and handlingMgr.h's constants at
 // startup (84c020-84c0c0, #383)
@@ -164,6 +165,11 @@ void CCutsceneMgr::Update() {
 }
 
 bool CCutsceneMgr::IsCutsceneSkipButtonBeingPressed() {
+  // side-by-side scene hook: every cutscene is skipped with $GTASA_SCENE, or
+  // with $GTASA_SKIP_CUTSCENES (a mission's own, from $GTASA_START_MISSION or a
+  // save), as the skip button does
+  if (getenv("GTASA_SCENE") || getenv("GTASA_SKIP_CUTSCENES"))
+    return true;
   if (CPad::GetPad(0)->ButtonCrossJustDown() ||
       CPad::GetPad(0)->GetLeftMouseButtonJustDown() ||
       CPad::GetPad(0)->GetReturnJustDown() ||

@@ -1,0 +1,41 @@
+# Measurement builds only: the x86 exe with the scene hook, for A/B runs on a
+# Windows machine. Not part of the project's gates (verify.yml builds every
+# platform); this workflow exists only on the perf/measure branch.
+name: perf-windows
+
+on:
+  workflow_dispatch:
+    inputs:
+      label:
+        description: label for the artifact name
+        required: false
+        default: build
+
+permissions:
+  contents: read
+
+jobs:
+  windows-x86:
+    name: windows (x86) ${{ inputs.label }}
+    runs-on: windows-2025
+    timeout-minutes: 120
+    steps:
+      - run: git config --global core.longpaths true
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: git submodule update --init --depth 1 thirdparty/gtasamf
+      - uses: actions/cache@v4
+        with:
+          path: build/windows-libs/downloads
+          key: windows-libs-${{ hashFiles('ide/vs2025/windows-libs.targets') }}
+      - name: The exe
+        timeout-minutes: 90
+        run: python tools/windows.py --arch x86
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gta_sa-perf-windows-x86-${{ inputs.label }}
+          path: |
+            build/windows-x86/*.exe
+            build/windows-x86/*.dll
+          retention-days: 7

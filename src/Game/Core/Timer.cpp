@@ -3,6 +3,7 @@
 #include "../Renderer/specialfx.h"
 #include "../skeleton/platform.h" // psGetPerformanceCounter, psGetPerformanceFrequency
 #include "../skeleton/skeleton.h"
+#include <stdlib.h>
 
 // The numbers left bare in this file (#4452) are the milliseconds a second (the
 // performance counter's ticks a millisecond, the frame rate, GTA_FIXES' elapsed
@@ -120,6 +121,13 @@ void CTimer::Update() {
   m_snPreviousTimeInMillisecondsNonClipped = m_snTimeInMillisecondsNonClipped;
 
   uint64 time = timerDef.GetTime();
+  // scene hook (tools/bench.py shots): $GTASA_SCENE_STEP_MS, every frame that
+  // many milliseconds of the game's clock whatever the real time, so two
+  // builds reach the same state at the same frame
+  static double stepMs =
+      getenv("GTASA_SCENE_STEP_MS") ? atof(getenv("GTASA_SCENE_STEP_MS")) : 0.0;
+  if (stepMs > 0.0 && oldTimerValue != 0)
+    time = oldTimerValue + (uint64)(stepMs * timerDef.millisecondRatio);
 
   // A fix of PC's own frame-rate dependence (#4956, GTA_FIXES: the wiki's Fixes
   // page). UpdateVariables gives a frame shorter than its least time step

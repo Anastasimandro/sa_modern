@@ -5,6 +5,7 @@
 #include "MovieTool.h"
 #include "Timer.h"
 #include "player.h"
+#include <stdlib.h> // the scene hook
 #include <string.h>
 
 CLoadMonitor g_LoadMonitor;
@@ -150,6 +151,13 @@ void CLoadMonitor::EndFrame() {
     }
   }
 
+  // side-by-side scene hook: $GTASA_SCENE_REPEATABLE holds the level at Ok, so
+  // the frames' wall-clock cost (the CPU's load, the build's speed) doesn't
+  // choose it (CWeapon::DoBulletImpact and
+  // CTaskComplexKillPedOnFootArmed::LineOfSightClearForAttack read it)
+  static int repeatable = getenv("GTASA_SCENE_REPEATABLE") ? 1 : 0;
+  if (repeatable)
+    m_bForceProcLevel = true, m_eProcLevelToForce = eProcLevelOk;
   if (m_bForceProcLevel)
     m_eProcLevel = m_eProcLevelToForce;
 }

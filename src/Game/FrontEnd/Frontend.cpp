@@ -8,7 +8,10 @@
 #include "Frontend.h"
 #include "../Core/Pad.h"
 #include "../Core/PlayerPads.h"
+#include "../RwStuff/setup.h"
 #include "../Text/text.h"
+#include <stdlib.h>
+RwBool RwGrabScreen(RwCamera *camera, RwChar *filename);
 // ahead of what brings in handlingMgr.h, as the original's .bss has Camera.h's
 // MIN_HORIZONTAL_ACCEL first
 #include "../Core/Camera.h"
@@ -2409,6 +2412,53 @@ void CMenuManager::JumpToGenericMessageScreen(int8 NewScreen,
 }
 
 void CMenuManager::Process() {
+  // side-by-side scene hook (port/linux/tools/scene-hook.patch):
+  // $GTASA_LOAD_SLOT loads that slot from the main menu $GTASA_SCENE_MENU: the
+  // main menu as it is: "applied" in $GTASA_SCENE_READY 100 frames after it
+  // first shows, "ready" 200 frames later
+  if (m_bMenuActive && m_MainMenu && getenv("GTASA_SCENE_MENU")) {
+    static int menuFrames;
+    menuFrames++;
+    if (menuFrames == 100 || menuFrames == 300) {
+      const char *ready = getenv("GTASA_SCENE_READY");
+      FILE *file = ready ? fopen(ready, "w") : NULL;
+      if (file) {
+        fprintf(file, "%s %d\n", menuFrames == 100 ? "applied" : "ready",
+                menuFrames);
+        fclose(file);
+      }
+      fprintf(stderr, "scene: menu %s\n",
+              menuFrames == 100 ? "applied" : "ready");
+      if (menuFrames == 300 && getenv("GTASA_SCENE_SHOT"))
+        RwGrabScreen(Scene.camera, (RwChar *)getenv("GTASA_SCENE_SHOT"));
+    }
+  }
+  // Not on the menu's first frame, while m_bWantsToOpenMenu (the start-up's
+  // request to open it) is still set: there SwitchMenuOnAndOff takes
+  // m_bWantsToOpenMenu over m_bWantsToCloseMenu and the menu stays on in play
+  // (m_bMenuActive), so the save thread's HAS_SAVE_GAME_FINISHED never passes
+  // and $ONMISSION stays 1. A frame later m_bWantsToCloseMenu closes it, as a
+  // real load does. But $GTASA_PORT_PLAY (and $GTASA_SCENE) leave the menu at
+  // the end of its first frame, m_bMenuActive cleared: a load asked a frame
+  // later never came and a new game started instead (#4956: fpsDiff's runs
+  // "loaded" day 1 with money 0). There it is asked on the first frame; the
+  // menu is off in play all the same
+  static bool sceneLoadAsked;
+  if (m_bMenuActive && m_MainMenu &&
+      (!m_bWantsToOpenMenu || getenv("GTASA_PORT_PLAY") ||
+       getenv("GTASA_SCENE")) &&
+      !sceneLoadAsked && getenv("GTASA_LOAD_SLOT")) {
+    sceneLoadAsked = true;
+    SelectedSlot = (int8)atoi(getenv("GTASA_LOAD_SLOT"));
+    bool valid = CGenericGameStorage::CheckSlotDataValid(SelectedSlot);
+    fprintf(stderr, "scene: load slot %d: %s\n", (int)SelectedSlot,
+            valid ? "valid" : "not valid");
+    if (valid) {
+      m_bWantsToCloseMenu = true;
+      CGame::bMissionPackGame = 0;
+      WantsToLoad = true;
+    }
+  }
   if (m_bMenuActive) {
     ProcessStreaming(m_bLoadingMap);
     UserInput();

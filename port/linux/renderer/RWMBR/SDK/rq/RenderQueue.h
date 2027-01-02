@@ -264,6 +264,8 @@ struct RenderQueue {
     Reserve(RQ_FREE_AFTER_APPLY);
   }
   void QueueCommand(RQCommand cmd) {
+    extern unsigned long long gBenchCommands[64]; // scene hook's benchmark
+    gBenchCommands[(unsigned)cmd & 63]++;
     curQueueingCommand = cmd;
     *(RQCommand *)mainWorkPointer = cmd;
     mainWorkPointer += sizeof(RQCommand);

@@ -364,7 +364,7 @@ void PortRendererBindBackBuffer() {
     const char *version = (const char *)glGetString(GL_VERSION);
     if (GLAD_GL_ES_VERSION_3_0 || GLAD_GL_VERSION_3_0)
       blitFramebuffer = glBlitFramebuffer;
-    if (getenv("GTASA_PORT_TRACE"))
+    if (getenv("GTASA_PORT_TRACE") || getenv("GTASA_SCENE")) // scene hook
       PortLogInfo("renderer: %s, %s, %s\n", version ? version : "?",
                   glGetString(GL_RENDERER),
                   blitFramebuffer ? "back buffer scaled to the window"

@@ -191,6 +191,14 @@ void CLoadingScreen::LoadSplashes() {
     choices[i] = i;
 
   seed = psGetPerformanceCounter();
+  // side-by-side scene hook: $GTASA_SCENE_REPEATABLE seeds with 0, not the
+  // clock. rand() is drawn from this seed until a level loads, and
+  // CAERadioTrackManager::Initialise picks the radio's first station from it.
+  // CMenuManager::Initialise keeps that station as m_PrefsRadioStation,
+  // InitialiseWhenRestarting tunes the loaded game to it, and a script can read
+  // it (GET_RADIO_CHANNEL: DES3's mission variable)
+  if (getenv("GTASA_SCENE_REPEATABLE"))
+    seed = 0;
   srand((uint32)seed); // the counter's low 32 bits, as PC's LowPart
 
   for (i = 0, lastChoice = NUM_LOADSCS_SPLASHES - 1; i < NUM_LOADSCS_SPLASHES;
@@ -430,6 +438,12 @@ void CLoadingScreen::Update() {
 int CLoadingScreen::ms_nSkipIntro = -1;
 
 bool CLoadingScreen::SkipIntroSetting() {
+  // scene hook: $GTASA_SCENE_NOINTRO, no movies and no title, as SkipIntro=1
+  // (osw.cpp's and osw_linux.cpp's start-up and TitleSkipped all ask here); the
+  // registry or settings.ini isn't read or written
+  if (getenv("GTASA_SCENE_NOINTRO"))
+    return true;
+
   if (ms_nSkipIntro < 0) {
     int32 value;
 

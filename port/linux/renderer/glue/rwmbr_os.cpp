@@ -969,6 +969,9 @@ void PortRendererSetDescription(const char *format, ...) {
   va_start(args, format);
   vsnprintf(rendererDescription, sizeof(rendererDescription), format, args);
   va_end(args);
+  // the scene hook: the GPU each run is on, for tools/bench.py
+  if (getenv("GTASA_SCENE"))
+    PortLogInfo("scene: renderer %s\n", rendererDescription);
 }
 
 const char *PortRendererDescription() { return rendererDescription; }

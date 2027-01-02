@@ -13,6 +13,9 @@
 #include "Audio/AEAudioHardware.h"
 #include "Audio/AEStreamingChannel.h"
 
+#include "Core/Timer.h"
+
+#include <stdlib.h>
 #include <string.h>
 #include <time.h>
 
@@ -89,6 +92,12 @@ bool trackPlaying;
 long int trackStartMs;
 
 long int NowMs() {
+  // side-by-side scene hook: $GTASA_SCENE_REPEATABLE plays the tracks on the
+  // game's pause-mode clock, not the wall clock, so a track's time (and what
+  // waits on it) is the same however fast the frames go
+  static int repeatable = getenv("GTASA_SCENE_REPEATABLE") ? 1 : 0;
+  if (repeatable)
+    return (long int)CTimer::GetCurrentTimeInPauseMode();
   timespec now;
   clock_gettime(CLOCK_MONOTONIC, &now);
   return (long int)(now.tv_sec * 1000 + now.tv_nsec / 1000000);
